@@ -6,12 +6,14 @@ import argparse
 import hashlib
 import json
 import random
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
 import yaml
 
+from network_simulation.dto import RobustnessBundleDTO, RobustnessVariantDTO
 from network_simulation.scenario_context import render_requirements
 
 PROTOCOL = "seeded-requirement-presentation-v1"
@@ -40,8 +42,8 @@ def _represent_string(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
 _BundleDumper.add_representer(str, _represent_string)
 
 
-def write_bundle(path: Path, bundle: dict[str, Any]) -> None:
-    text = yaml.dump(bundle, Dumper=_BundleDumper, sort_keys=False, allow_unicode=True)
+def write_bundle(path: Path, bundle: RobustnessBundleDTO) -> None:
+    text = yaml.dump(asdict(bundle), Dumper=_BundleDumper, sort_keys=False, allow_unicode=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False,
@@ -59,13 +61,13 @@ def write_bundle(path: Path, bundle: dict[str, Any]) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def make_bundle(specification: dict[str, Any], *, seed: int, count: int) -> dict[str, Any]:
+def make_bundle(specification: dict[str, Any], *, seed: int, count: int) -> RobustnessBundleDTO:
     if type(seed) is not int or type(count) is not int or count < 1:
         raise ValueError("Robustness requires an integer seed and positive variant count.")
     scenario_id = specification["scenario_id"]
     rng = random.Random(int(digest(f"{PROTOCOL}:{scenario_id}:{seed}"), 16))
     original = render_requirements(specification)
-    variants = []
+    variants: list[RobustnessVariantDTO] = []
     seen = {original}
     for _ in range(max(100, count * 100)):
         sections = []
@@ -93,19 +95,17 @@ def make_bundle(specification: dict[str, Any], *, seed: int, count: int) -> dict
         if text in seen:
             continue
         seen.add(text)
-        variants.append({
-            "variant_id": f"random-{len(variants) + 1:03d}",
-            "requirements": text,
-        })
+        variants.append(RobustnessVariantDTO(
+            variant_id=f"random-{len(variants) + 1:03d}", requirements=text,
+        ))
         if len(variants) == count:
             break
     if len(variants) != count:
         raise ValueError(f"{scenario_id}: not enough distinct presentation variants; reduce the count.")
-    return {
-        "schema_version": 2, "protocol": PROTOCOL, "scenario_id": scenario_id,
-        "seed": seed,
-        "variants": variants,
-    }
+    return RobustnessBundleDTO(
+        schema_version=2, protocol=PROTOCOL, scenario_id=scenario_id,
+        seed=seed, variants=variants,
+    )
 
 
 def bundle_path(workspace: Path, scenario_id: str, seed: int, count: int) -> Path:
@@ -121,13 +121,13 @@ def load_variants(
             f"Missing robustness bundle: {path}. Generate it with "
             "python -m network_simulation.robustness --config <config> --write."
         )
-    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    saved = RobustnessBundleDTO.from_dict(yaml.safe_load(path.read_text(encoding="utf-8")))
     expected = make_bundle(specification, seed=seed, count=count)
     if saved != expected:
         raise ValueError(f"Stale or modified robustness bundle: {path}. Use a new seed/count or explicitly archive the old bundle.")
     return {
         "original": render_requirements(specification),
-        **{item["variant_id"]: item["requirements"] for item in saved["variants"]},
+        **{item.variant_id: item.requirements for item in saved.variants},
     }
 
 
@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             for key, value in plan["scenarios"].items()
         ]
         for path, bundle in bundles:
-            if path.exists() and yaml.safe_load(path.read_text(encoding="utf-8")) != bundle:
+            if path.exists() and RobustnessBundleDTO.from_dict(yaml.safe_load(path.read_text(encoding="utf-8"))) != bundle:
                 raise ValueError(f"Refusing to overwrite a different bundle: {path}")
         if args.write:
             for path, bundle in bundles:
