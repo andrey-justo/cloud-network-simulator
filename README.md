@@ -79,6 +79,31 @@ readiness report for current execution status. Install the optional SDK with `pi
 
 ### Live execution dashboard
 
+The dashboard uses TypeScript for its Node.js server, controller, monitor,
+canvas wiring and tests, with React components in
+[web/client](src/network_simulation/web/client). The Python package serves the
+production bundle in [public/assets](src/network_simulation/web/public/assets),
+including bundled dependency licenses. Monitor views separate targets and
+prompt variants instead of pooling them.
+
+For dashboard development, use Node.js 22.18 or newer:
+
+```powershell
+npm ci
+npm run build
+npm test
+npm run test:monitor
+```
+
+Rebuild and include the packaged assets whenever frontend source changes.
+The build strictly type-checks the frontend, Node modules, canvas wiring and
+tests before bundling. Node.js runs the server's `.ts` modules directly using
+native type stripping; only erasable TypeScript syntax is permitted.
+The Copilot host discovers `extension.mjs`, so the build generates that entry
+point from [extension.ts](.github/extensions/study-monitor/extension.ts).
+Rebuild and commit it after canvas wiring changes; do not edit it manually.
+The host supplies the extension SDK; no project SDK installation is required.
+
 The packaged **Network IaC Study Monitor** combines monitoring and static-study
 execution controls. It runs from the normal CLI or the project canvas in VS Code:
 
@@ -300,13 +325,13 @@ remain durable. Updates are recorded at paired-trial boundaries, not as a
 process heartbeat. Interim comparisons are provisional, and static acceptance
 does not establish runtime correctness.
 
-The CLI uses the current Python interpreter and Node.js 22+ on PATH. The canvas
+The CLI uses the current Python interpreter and Node.js 22.18+ on PATH. The canvas
 uses the project `.venv`. Both share the packaged web assets and native Node
 server; no npm installation or separate server command is needed. The canvas
 alone also uses the host-provided Copilot extension SDK. Run focused tests:
 
 ```powershell
-node --test .github\extensions\study-monitor\monitor.test.mjs .github\extensions\study-monitor\controller.test.mjs .github\extensions\study-monitor\comparison.test.mjs
+npm run test:monitor
 .\.venv\Scripts\python.exe -m pytest tests\test_study.py tests\test_study_ui.py -q
 ```
 

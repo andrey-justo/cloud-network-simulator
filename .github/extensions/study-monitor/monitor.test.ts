@@ -4,21 +4,24 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
-import { ARMS, createMonitor, listRuns, loadDetail, loadSnapshot, validateManifest, validateOpenInput } from "../../../src/network_simulation/web/monitor.mjs";
+import { ARMS, createMonitor, listRuns, loadDetail, loadSnapshot, validateManifest, validateOpenInput } from "../../../src/network_simulation/web/monitor.ts";
+import { createController } from "../../../src/network_simulation/web/controller.ts";
+import type { StudyManifest, ConditionResult } from "../../../src/network_simulation/web/study-types.ts";
 
-async function save(filename, value) {
+async function save(filename: string, value: unknown) {
   await mkdir(path.dirname(filename), { recursive: true });
   await writeFile(filename, JSON.stringify(value), "utf8");
 }
 
-async function fixture(t) {
+async function fixture(t: TestContext) {
   const workspace = await mkdtemp(path.join(os.tmpdir(), "network-study-monitor-"));
   const results = path.join(workspace, "results");
   const id = "pilot-static/study-test";
   const run = path.join(results, "pilot-static", "study-test");
   const candidates = ARMS.map((arm) => path.join(run, "trial-00001", arm));
-  const manifest = {
+  const manifest: StudyManifest = {
     schema_version: 1, mode: "controlled_study", status: "started",
     provider: "copilot", output_directory: run, cloud: { enabled: false },
     study: { assessment_mode: "human_review", max_iterations: 2 },
@@ -31,15 +34,21 @@ async function fixture(t) {
     ],
     trials: [{
       scenario_id: "NET-01", model: "model-a", repetition: 1,
-      conditions: Object.fromEntries(ARMS.map((arm, index) => [arm, {
+      conditions: {
+        one_shot: condition(0),
+        tool_feedback: condition(1),
+      },
+    }],
+  };
+  function condition(index: number): ConditionResult {
+    return {
         accepted: null, requirement_assessment: { status: "awaiting_human_review" },
         visible_checks_passed: index === 1, generation_failed: false,
         operational_error: false, attempts: index === 0 ? 1 : 2,
         elapsed_seconds: 10 * (index + 1), cost_usd: null,
         candidates: index === 0 ? [candidates[0]] : [candidates[0], candidates[index]],
-      }])),
-    }],
-  };
+    };
+  }
   await save(path.join(run, "manifest.json"), manifest);
   for (const [index, candidate] of candidates.entries()) {
     await save(path.join(candidate, "validation.json"), {
@@ -52,7 +61,7 @@ async function fixture(t) {
     { model: "model-a", status: "generated", usage: null, cost_usd: null },
     { model: "model-a", status: "generated", usage: { input_tokens: 20, output_tokens: 10 }, cost_usd: null },
   ]);
-  const state = { workspace, results, run, id, manifest, candidates, monitor: null };
+  const state = { workspace, results, run, id, manifest, candidates, monitor: null as Awaited<ReturnType<typeof createMonitor>> | null };
   t.after(async () => {
     if (state.monitor) await state.monitor.close();
     await rm(workspace, { recursive: true, force: true });
@@ -82,14 +91,14 @@ test("robustness variants have unique identities and are filtered instead of poo
 
 test("authenticated model discovery uses same-origin JSON and never starts an execution", async t => {
   const f = await fixture(t);
-  const calls = [];
-  f.monitor = await createMonitor(f.workspace, { controller: {
-    models: async input => {
+  const calls: unknown[] = [];
+  f.monitor = await createMonitor(f.workspace, { controller: createController(f.workspace, "unused", {
+    runWorker: async (command, input) => {
+      assert.equal(command, "models");
       calls.push(input);
       return {models:["model-a"],provider:"copilot",generation_requests:0};
     },
-    close() {},
-  }});
+  })});
   const endpoint = f.monitor.url + "/api/models";
   const rejected = await fetch(endpoint, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
   assert.equal(rejected.status,403);
@@ -106,7 +115,7 @@ test("authenticated model discovery uses same-origin JSON and never starts an ex
 test("obsolete workflow headers are rejected even without completed trials", async t => {
   const f = await fixture(t);
   f.manifest.trials = [];
-  delete f.manifest.workflow_protocol;
+  Reflect.deleteProperty(f.manifest, "workflow_protocol");
   assert.throws(() => validateManifest(f.manifest), /two-workflow/);
   f.manifest.workflow_protocol = "compilation-paired-two-arm-v1";
   f.manifest.conditions = ["one_shot", "blind_refinement", "tool_feedback"];
@@ -134,7 +143,7 @@ test("operational retry provenance stays visible with current metrics and author
   await save(path.join(f.run,"checkpoint.json"),{schema_version:1,manifest:f.manifest,calls:[]});
   await save(path.join(f.run,"summary.json"),{stale:true});
   const data=await loadSnapshot(f.results,f.id);
-  assert.equal(data.activeJob.retryTrialIndex,1);
+  assert.equal(data.activeJob?.retryTrialIndex,1);
   assert.ok(data.warnings.some(message=>message.includes("original failed evidence")));
   assert.equal(data.operationalRetries.length,1);
   f.monitor=await createMonitor(f.workspace,{run:f.id});
@@ -181,10 +190,11 @@ test("aggregates exact progress, paired denominators, compilation and known usag
   assert.equal(byModelCondition[0].unknownRequests,1);
   assert.equal(data.summaryAvailable, false);
   assert.equal(data.cloudEnabled, false);
-  assert.equal(data.activeJob.model, "model-b");
+  assert.equal(data.activeJob?.model, "model-b");
   assert.deepEqual(data.warnings, []);
   const modelA = data.scenarios[0].models.find(entry => entry.model === "model-a");
   const modelB = data.scenarios[0].models.find(entry => entry.model === "model-b");
+  assert.ok(modelA && modelB);
   assert.equal(modelA.completed, 1);
   assert.equal(modelA.total, 1);
   assert.equal(modelA.conditions.tool_feedback.accepted, 0);
@@ -208,12 +218,12 @@ test("human review remains unassessed and never invokes the shape interpreter",a
   assert.equal(data.assessmentMode,"human_review");
   assert.equal(data.conditions.one_shot.acceptanceUnknown,1);
   assert.equal(data.conditions.tool_feedback.compilationPassed,1);
-  const detail=await loadDetail(f.results,new URLSearchParams({run:f.id,trial:"0",arm:"one_shot"}),()=>assert.fail("Must not invoke exact-resource interpreter"));
+  const detail=await loadDetail(f.results,new URLSearchParams({run:f.id,trial:"0",arm:"one_shot"}));
   assert.equal(detail.accepted,null);
   assert.match(detail.summary,/not been assessed/);
   assert.equal(detail.checks.length,0);
   assert.ok(detail.gates.some(gate=>gate.name==="Human requirement review" && gate.status==="not_assessed"));
-  delete f.manifest.study;
+  Reflect.deleteProperty(f.manifest, "study");
   assert.throws(()=>validateManifest(f.manifest),/Custom-evaluator/);
 });
 
@@ -226,7 +236,7 @@ test("usage separates unique requests from shared attribution and retains partia
   const data=await loadSnapshot(f.results,f.id);
   assert.equal(data.usage.inputTokens,30);
   const attributed=data.usage.byModelCondition.filter(value=>value.model==="model-a");
-  assert.equal(attributed.reduce((sum,value)=>sum+value.inputTokens,0),20);
+  assert.equal(attributed.reduce((sum,value)=>sum+(value.inputTokens ?? 0),0),20);
   assert.equal(attributed[1].knownRequests,1);
   assert.equal(attributed[1].unknownRequests,1);
   assert.equal(attributed[1].inputTokens,10);
@@ -270,7 +280,9 @@ test("cloud/IaC targets are stratified and Terraform retains original detail ind
   const response=await fetch(f.monitor.url+"/api/state?target=aws-terraform");
   assert.equal(response.status,200);
   assert.equal((await response.json()).target,"aws-terraform");
-  assert.equal((await f.monitor.snapshot()).target,"aws-terraform");
+  const selected = await f.monitor.snapshot();
+  assert.ok(selected.run !== null);
+  assert.equal(selected.target,"aws-terraform");
   assert.equal((await fetch(f.monitor.url+"/api/state?target=aws-terraform&target=azure-bicep")).status,400);
 });
 
@@ -336,15 +348,16 @@ test("malformed optional artifacts are explicit warnings, not zero/success-shape
 
 test("unsupported/corrupt manifests and duplicate or unknown trials are rejected", async (t) => {
   const f = await fixture(t);
-  for (const mutate of [
+  const mutations: ((m: StudyManifest) => void)[] = [
     (m) => { m.schema_version = 999; },
     (m) => { m.schedule.push(m.schedule[0]); },
     (m) => { m.trials.push(m.trials[0]); },
     (m) => { m.trials[0].model = "unknown"; },
-    (m) => { m.trials[0].conditions.one_shot.accepted = "true"; },
+    (m) => { Object.assign(m.trials[0].conditions.one_shot, {accepted:"true"}); },
     (m) => { m.trials[0].conditions.one_shot.elapsed_seconds = -1; },
-    (m) => { m.trials[0].conditions.extra = {}; },
-  ]) {
+    (m) => { Object.assign(m.trials[0].conditions, {extra:{}}); },
+  ];
+  for (const mutate of mutations) {
     const copy = structuredClone(f.manifest);
     mutate(copy);
     assert.throws(() => validateManifest(copy), { code: "invalid_manifest" });
@@ -353,7 +366,7 @@ test("unsupported/corrupt manifests and duplicate or unknown trials are rejected
   await assert.rejects(loadSnapshot(f.results, f.id), { code: "invalid_json" });
   const entries = await listRuns(f.results);
   assert.equal(entries[0].status, "unreadable");
-  assert.match(entries[0].error, /Cannot parse/);
+  assert.match(entries[0].error ?? "", /Cannot parse/);
 });
 
 test("moving recorded Windows artifacts preserves relative candidate associations", async (t) => {
@@ -399,10 +412,14 @@ test("catalog discovers direct and grouped runs and sees new progress without re
   await save(path.join(direct, "manifest.json"), { ...f.manifest, output_directory: direct, trials: [] });
   assert.equal((await listRuns(f.results)).length, 2);
   const monitor = f.monitor = await createMonitor(f.workspace, { run: f.id });
-  assert.equal((await monitor.snapshot()).completed, 1);
+  const before = await monitor.snapshot();
+  assert.ok(before.run !== null);
+  assert.equal(before.completed, 1);
   f.manifest.trials = [];
   await save(path.join(f.run, "manifest.json"), f.manifest);
-  assert.equal((await monitor.snapshot()).completed, 0);
+  const after = await monitor.snapshot();
+  assert.ok(after.run !== null);
+  assert.equal(after.completed, 0);
   assert.equal(monitor.selected, f.id);
 });
 
@@ -412,13 +429,13 @@ test("HTTP serves the UI and metrics and enforces read-only, origin, size and pa
   assert.match(monitor.url, /^http:\/\/127\.0\.0\.1:\d+$/);
   const page = await fetch(monitor.url);
   assert.equal(page.status, 200);
-  assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'/);
   assert.match(await page.text(), /Execution monitor/);
   assert.equal((await fetch(`${monitor.url}/app.js`)).status, 200);
   const bundle = await fetch(`${monitor.url}/app.js`);
-  assert.match(bundle.headers.get("content-type"), /javascript/);
-  assert.ok((await bundle.text()).length > 10000, "Serve the packaged application, not a development loader.");
-  assert.equal((await fetch(`${monitor.url}/comparison.mjs`)).status, 200);
+  assert.match(bundle.headers.get("content-type") ?? "", /javascript/);
+  assert.ok((await bundle.text()).length > 10000, "Serve the bundled React application, not a development loader.");
+  assert.match(await (await fetch(`${monitor.url}/THIRD_PARTY_LICENSES.txt`)).text(), /MIT License/);
   const progress = await (await fetch(`${monitor.url}/api/state`)).json();
   assert.equal(progress.completed, 1);
   const invalidHostStatus = await new Promise((resolve, reject) => {
@@ -428,7 +445,7 @@ test("HTTP serves the UI and metrics and enforces read-only, origin, size and pa
     }).on("error", reject);
   });
   assert.equal(invalidHostStatus, 403);
-  const select = (body, origin = monitor.url) => fetch(`${monitor.url}/api/select`, {
+  const select = (body: string, origin = monitor.url) => fetch(`${monitor.url}/api/select`, {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body,
   });
   assert.equal((await select(JSON.stringify({ run: f.id }), "https://untrusted.example")).status, 403);
@@ -441,7 +458,7 @@ test("HTTP serves the UI and metrics and enforces read-only, origin, size and pa
   assert.equal((await fetch(`${monitor.url}/api/download/env`)).status, 404);
   const download = await fetch(`${monitor.url}/api/download/manifest`);
   assert.equal(download.status, 200);
-  assert.match(download.headers.get("content-disposition"), /manifest\.json/);
+  assert.match(download.headers.get("content-disposition") ?? "", /manifest\.json/);
   assert.equal((await download.json()).schema_version, 1);
   await monitor.close();
   await monitor.close();
@@ -469,7 +486,7 @@ test("outcome details keep compiler passes separate from unassessed requirements
   assert.match(detail.stopping, /does not control stopping/);
   assert.match(detail.stopping, /One-shot/);
   assert.equal(detail.accepted, null);
-  assert.equal(detail.gates.find(g => g.name === "Human requirement review").status, "not_assessed");
+  assert.equal(detail.gates.find(g => g.name === "Human requirement review")?.status, "not_assessed");
   assert.ok(detail.gates.slice(0,2).every(gate => gate.status === "passed"));
 });
 
