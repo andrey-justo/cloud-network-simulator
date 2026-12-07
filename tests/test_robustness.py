@@ -4,13 +4,20 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+import yaml
 from test_study import ROOT, make_runner
 
-from network_simulation.robustness import bundle_path, load_variants, main, make_bundle
+from network_simulation.robustness import (
+    bundle_path,
+    load_variants,
+    main,
+    make_bundle,
+    write_bundle,
+)
 from network_simulation.scenario_context import render_requirements
 from network_simulation.study import summarize_trials
 from network_simulation.study_retry import retry_trial
-from network_simulation.study_state import atomic_json, read_checkpoint, save_checkpoint
+from network_simulation.study_state import read_checkpoint, save_checkpoint
 
 
 def prepared_runner(tmp_path, *, count=2, client=None):
@@ -22,7 +29,7 @@ def prepared_runner(tmp_path, *, count=2, client=None):
     original = runner.plan(["NET-11"])["scenarios"]["NET-11"]["specification"]
     path = bundle_path(tmp_path, "NET-11", runner.config.study.random_seed, count)
     path.parent.mkdir(parents=True)
-    atomic_json(path, make_bundle(original, seed=runner.config.study.random_seed, count=count))
+    write_bundle(path, make_bundle(original, seed=runner.config.study.random_seed, count=count))
     runner.config.study.robustness_variants = count
     return runner, prompts, original, path
 
@@ -60,7 +67,7 @@ def test_missing_stale_or_tampered_bundles_fail_before_generation(tmp_path):
         runner.plan(["NET-11"])
     changed = deepcopy(spec)
     changed["objective"] += " Changed."
-    atomic_json(path, make_bundle(changed, seed=1729, count=2))
+    write_bundle(path, make_bundle(changed, seed=1729, count=2))
     with pytest.raises(ValueError, match="Stale or modified"):
         runner.plan(["NET-11"])
     assert prompts == []
@@ -137,4 +144,45 @@ def test_offline_bundle_command_previews_then_writes_without_generation(tmp_path
     assert not path.exists()
     assert main(args + ["--write"]) == 0
     assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    saved = yaml.safe_load(text)
+    assert path.suffix == ".yaml"
+    assert "requirements: |" in text
+    assert set(saved) == {"schema_version", "protocol", "scenario_id", "seed", "variants"}
+    assert all(set(item) == {"variant_id", "requirements"} for item in saved["variants"])
     assert len(load_variants(tmp_path, runner.plan(["NET-11"])["scenarios"]["NET-11"]["specification"], seed=1729, count=2)) == 3
+    assert main(args + ["--write"]) == 0
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_edited_yaml_is_rejected_without_overwriting_or_generating(tmp_path, capsys):
+    runner, prompts, spec, path = prepared_runner(tmp_path)
+    bundle = make_bundle(spec, seed=1729, count=2)
+    bundle["variants"][0]["requirements"] += "An unexpected extra requirement.\n"
+    write_bundle(path, bundle)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="Stale or modified"):
+        runner.plan(["NET-11"])
+    config = tmp_path / "config.yaml"
+    runner.config.experiment.experiment_phase = "main"
+    runner.config.experiment.main_scenarios = ["NET-11"]
+    runner.config.save_yaml(str(config))
+    with pytest.raises(SystemExit) as error:
+        main(["--workspace", str(tmp_path), "--config", str(config), "--write"])
+    assert error.value.code == 2
+    assert "Refusing to overwrite" in capsys.readouterr().err
+    assert path.read_bytes() == before and prompts == []
+
+
+def test_invalid_yaml_fails_explicitly_without_generation(tmp_path, capsys):
+    runner, prompts, _, path = prepared_runner(tmp_path)
+    path.write_text("variants: [\n", encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    runner.config.experiment.experiment_phase = "main"
+    runner.config.experiment.main_scenarios = ["NET-11"]
+    runner.config.save_yaml(str(config))
+    with pytest.raises(SystemExit) as error:
+        main(["--workspace", str(tmp_path), "--config", str(config), "--write"])
+    assert error.value.code == 2
+    assert "Robustness preparation failed" in capsys.readouterr().err
+    assert prompts == []
