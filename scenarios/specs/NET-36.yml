@@ -1,0 +1,12 @@
+name: Private DNS for Kubernetes enterprise integration
+objective: Allow a private managed Kubernetes environment to resolve enterprise service names without publishing those names publicly.
+family: kubernetes
+acceptance_criteria:
+  - Cluster nodes resolve names under internal.example through private enterprise DNS.
+  - Public name resolution remains available through the approved resolver path.
+  - DNS infrastructure is reachable after a single-zone failure.
+security_requirements:
+  - Enterprise DNS records are not exposed through a public authoritative zone.
+architectural_requirements:
+  - The enterprise resolver is external and reachable at 10.112.0.10.
+  - Generate cloud-side DNS integration and cluster networking, not DNS workload manifests.

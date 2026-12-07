@@ -1,0 +1,11 @@
+name: Separate development and production Kubernetes networks
+objective: Provision managed Kubernetes foundations for development and production without allowing development to access production.
+family: kubernetes
+acceptance_criteria:
+  - Each environment has nonoverlapping private node and workload address space.
+  - Development cannot initiate connections into production.
+  - A trusted management network can administer both clusters privately.
+security_requirements:
+  - Neither cluster administration endpoint is publicly reachable.
+architectural_requirements:
+  - Generate cloud-side cluster and networking infrastructure only.

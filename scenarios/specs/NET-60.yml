@@ -1,0 +1,11 @@
+name: Multi-environment network auditability
+objective: Make private network configuration and flow telemetry distinguishable across development, staging and production.
+family: observability
+acceptance_criteria:
+  - The three environments have distinct private address spaces and identifiable network resources.
+  - Network-flow telemetry is enabled where supported and associated with the intended environment.
+  - Telemetry collection does not grant cross-environment application connectivity.
+security_requirements:
+  - Collection does not require publicly addressed application workloads or broad inbound administration.
+architectural_requirements:
+  - Generate cloud-side networking and telemetry configuration only, not workloads or external reporting services.

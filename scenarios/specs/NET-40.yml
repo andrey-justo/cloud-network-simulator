@@ -1,0 +1,11 @@
+name: Kubernetes network observability foundation
+objective: Make a private managed Kubernetes environment's cloud-side network activity observable to operations staff.
+family: kubernetes
+acceptance_criteria:
+  - Network-flow telemetry is enabled for the node network where the provider supports it.
+  - Telemetry destinations remain accessible to the cluster network without exposing worker nodes publicly.
+  - Telemetry configuration identifies the development environment separately from production.
+security_requirements:
+  - Network observability does not require broad inbound administrative access.
+architectural_requirements:
+  - Do not generate in-cluster agents, workload manifests or application logging systems.

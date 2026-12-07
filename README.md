@@ -100,6 +100,19 @@ refresh preserves their open/closed state.
 
 ### High-level multi-cloud scenario specifications
 
+The expanded corpus contains **60 authored definitions**, including managed
+Kubernetes, hybrid connectivity, and combined network constraints.
+[expanded-60-compilation.yaml](configs/expanded-60-compilation.yaml) plans 203
+supported scenario/target bindings across Azure/Bicep, Azure/Terraform,
+AWS/Terraform, and GCP/Terraform. With its two models, it previews 406 pairs,
+812 workflow outcomes, and at most 2,030 generation requests.
+
+[portable-47-compilation.yaml](configs/portable-47-compilation.yaml) selects
+47 portable definitions across all four targets. Provider-specific scenarios
+retain explicit eligibility and are never rewritten to imitate portability.
+The GCP binding pins the Google provider at version 6.8.0.
+These profiles are configuration examples, not recorded experiment results.
+
 The original NET-01–10 specifications and retained results are unchanged.
 The [planning profile](configs/multicloud-static.yaml) selects **NET-11 through
 NET-30**, all defined as YAML in [scenarios/specs](scenarios/specs).

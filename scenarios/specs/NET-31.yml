@@ -1,0 +1,11 @@
+name: Private managed Kubernetes administration
+objective: Provide a managed Kubernetes cluster whose administration endpoint is reachable only from a trusted private management network.
+family: kubernetes
+acceptance_criteria:
+  - The cluster administration endpoint is not exposed to the public internet.
+  - Nodes use private addresses in a dedicated workload network.
+connectivity_requirements:
+  - Administrators in the management network can reach the cluster administration endpoint.
+  - Untrusted application networks cannot administer the cluster.
+architectural_requirements:
+  - Generate cloud-side cluster and networking infrastructure only, without Kubernetes manifests or application workloads.

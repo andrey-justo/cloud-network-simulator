@@ -1,0 +1,11 @@
+name: Partner access limited to one cloud service
+objective: Give an external partner private access to one cloud service without granting access to unrelated cloud networks.
+family: hybrid
+acceptance_criteria:
+  - Partner clients in 10.124.0.0/24 can reach the service network on TCP port 443.
+  - Partner clients cannot reach management or database networks.
+  - The intended service has a return path to the partner.
+security_requirements:
+  - Communication is encrypted and the service remains privately addressed.
+architectural_requirements:
+  - The partner gateway at 198.51.100.40 is external; generate cloud-side resources and synthetic authentication placeholders only.

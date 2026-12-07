@@ -511,6 +511,61 @@ def test_gcp_leaves_provider_and_provisioner_checks_to_native_cli(tmp_path, nati
     assert (directory / "main.tf").read_bytes() == source.read_bytes()
 
 
+@pytest.mark.parametrize("scenario_id", [f"NET-{number:02}" for number in range(31, 61)])
+def test_expanded_scenarios_are_human_requirements_reused_across_all_targets(scenario_id):
+    path = ROOT / "scenarios" / "specs" / f"{scenario_id}.yml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "supported_targets" not in spec
+    assert not {"resources", "contract", "benchmark_contract", "extends"} & spec.keys()
+    assert spec["name"] and spec["objective"] and len(spec["acceptance_criteria"]) >= 2
+    study = runner(targets=list(TARGETS))
+    combined = study.plan([scenario_id])
+    assert len(combined["scenario_target_matrix"]) == 4
+    assert combined["scenarios"][scenario_id]["scope"] == "portable"
+    assert combined["scenarios"][scenario_id]["sources"][scenario_id] == path.read_text(encoding="utf-8")
+    for target in TARGETS:
+        study.config.study.targets = [target]
+        single = study.plan([scenario_id])
+        assert single["scenarios"] == combined["scenarios"]
+
+
+@pytest.mark.parametrize("profile,definitions,pairs,trials,requests,skipped", [
+    ("expanded-60-compilation.yaml", 60, 203, 406, 2030, 37),
+    ("portable-47-compilation.yaml", 47, 188, 376, 1880, 0),
+])
+def test_expanded_four_target_profiles_have_exact_scope_and_no_execution_blockers(
+    profile, definitions, pairs, trials, requests, skipped,
+):
+    config = POCConfig.load_yaml(str(ROOT / "configs" / profile))
+    study = ControlledStudyRunner(workspace_dir=ROOT, config=config)
+    plan = study.plan(config.experiment.main_scenarios)
+    assert len(plan["scenarios"]) == definitions
+    assert len(plan["scenario_target_matrix"]) == pairs
+    assert len(plan["schedule"]) == trials
+    assert plan["maximum_generation_requests"] == requests
+    assert len(plan["skipped_variants"]) == skipped
+    assert set(plan["target_definitions"]) == set(TARGETS)
+    assert plan["execution_blockers"] == []
+    assert not config.cloud.enabled and not config.validation.run_checkov and not config.validation.run_opa_policies
+    assert config.validation.validate_bicep_syntax and config.validation.validate_terraform_syntax
+    ui = preview(ROOT, {"operation": "new", "config": f"configs/{profile}"})
+    assert ui["scenario_count"] == definitions and ui["implementation_count"] == pairs
+    assert ui["total"] == trials and ui["workflows"] == 2 * trials
+    assert ui["maximum_new_generation_requests"] == requests
+
+
+def test_sixty_scenario_catalog_has_no_missing_or_duplicate_neutral_requirements():
+    ids = [f"NET-{number:02}" for number in range(1, 61)]
+    config = POCConfig.load_yaml(str(ROOT / "configs" / "expanded-60-compilation.yaml"))
+    assert config.experiment.main_scenarios == ids
+    plan = ControlledStudyRunner(workspace_dir=ROOT, config=config).plan(ids)
+    neutral = [scenario for scenario in plan["scenarios"].values() if scenario["scope"] == "portable"]
+    assert len(neutral) == 47
+    assert len({scenario["requirements_sha256"] for scenario in neutral}) == 47
+    assert all(plan["scenarios"][f"NET-{number:02}"]["family"] == "kubernetes" for number in range(31, 41))
+    assert all(plan["scenarios"][f"NET-{number:02}"]["family"] == "hybrid" for number in range(41, 51))
+
+
 @pytest.mark.parametrize("source,kind,name,block,count", [
     ('resource "azurerm_kubernetes_cluster" "cluster" {\n default_node_pool {\n name = "system"\n node_count = 1\n vm_size = "Standard_D2_v2"\n }\n identity {\n type = "SystemAssigned"\n }\n}', "azurerm_kubernetes_cluster", "cluster", "default_node_pool", 1),
     ('resource "aws_eks_cluster" "cluster" {\n vpc_config {\n subnet_ids = ["subnet-placeholder"]\n endpoint_private_access = true\n }\n}', "aws_eks_cluster", "cluster", "vpc_config", 1),

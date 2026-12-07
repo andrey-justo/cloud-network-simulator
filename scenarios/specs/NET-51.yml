@@ -1,0 +1,9 @@
+name: Shared services with isolated project networks
+objective: Share private DNS and artifact services across three independently managed application environments without enabling lateral application access.
+family: shared_services
+acceptance_criteria:
+  - All three environments can reach the approved shared DNS and artifact endpoints.
+  - Application environments cannot initiate connections into one another.
+  - Each environment uses nonoverlapping private addressing.
+security_requirements:
+  - Shared services do not require public application endpoints.

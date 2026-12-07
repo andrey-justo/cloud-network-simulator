@@ -1,0 +1,11 @@
+name: Controlled outbound access for private Kubernetes nodes
+objective: Let private managed Kubernetes nodes retrieve external images and updates without accepting unsolicited inbound internet traffic.
+family: kubernetes
+acceptance_criteria:
+  - Nodes have no public addresses.
+  - Outbound internet traffic uses controlled, identifiable public egress addresses.
+  - Losing one availability zone does not eliminate all node egress paths.
+security_requirements:
+  - Unsolicited inbound internet traffic to nodes is blocked.
+architectural_requirements:
+  - Limit generation to cloud-side cluster and network infrastructure.

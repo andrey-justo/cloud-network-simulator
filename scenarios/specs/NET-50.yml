@@ -1,0 +1,11 @@
+name: Hybrid cloud management without application transit
+objective: Allow an external operations center to administer cloud infrastructure without making it a transit network for application traffic.
+family: hybrid
+acceptance_criteria:
+  - Operations clients in 10.130.0.0/24 reach approved private cloud management endpoints.
+  - Application networks do not receive a default route through the operations center.
+  - Operations connectivity does not grant broad access to application databases.
+security_requirements:
+  - Management traffic remains encrypted and private.
+architectural_requirements:
+  - Operations devices are external; generate cloud-side networking and filtering only.
