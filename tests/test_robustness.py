@@ -1,12 +1,14 @@
 import json
 import shutil
 from copy import deepcopy
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 import yaml
 from test_study import ROOT, make_runner
 
+from network_simulation.dto import RobustnessBundleDTO
 from network_simulation.robustness import (
     bundle_path,
     load_variants,
@@ -39,7 +41,7 @@ def test_randomization_is_seeded_unique_and_preserves_every_requirement(tmp_path
     bundle = make_bundle(spec, seed=1729, count=10)
     assert bundle == make_bundle(spec, seed=1729, count=10)
     assert bundle != make_bundle(spec, seed=1730, count=10)
-    texts = [item["requirements"] for item in bundle["variants"]]
+    texts = [item.requirements for item in bundle.variants]
     assert len(set(texts + [render_requirements(spec)])) == 11
     statements = [spec["name"], spec["objective"]]
     for field in ("acceptance_criteria", "connectivity_requirements", "security_requirements", "architectural_requirements"):
@@ -53,8 +55,8 @@ def test_randomization_is_seeded_unique_and_preserves_every_requirement(tmp_path
         "private_dns": "Private resolution for workloads.",
     }
     with_components["architectural_requirements"] = ["Keep DNS and addressing consistent."]
-    for variant in make_bundle(with_components, seed=1729, count=10)["variants"]:
-        text = variant["requirements"]
+    for variant in make_bundle(with_components, seed=1729, count=10).variants:
+        text = variant.requirements
         assert text.count("private network: An isolated network with no public endpoints.") == 1
         assert text.count("private dns: Private resolution for workloads.") == 1
         assert text.count("Keep DNS and addressing consistent.") == 1
@@ -146,6 +148,9 @@ def test_offline_bundle_command_previews_then_writes_without_generation(tmp_path
     assert path.is_file()
     text = path.read_text(encoding="utf-8")
     saved = yaml.safe_load(text)
+    assert RobustnessBundleDTO.from_dict(saved) == make_bundle(
+        runner.plan(["NET-11"])["scenarios"]["NET-11"]["specification"], seed=1729, count=2,
+    )
     assert path.suffix == ".yaml"
     assert "requirements: |" in text
     assert set(saved) == {"schema_version", "protocol", "scenario_id", "seed", "variants"}
@@ -158,7 +163,10 @@ def test_offline_bundle_command_previews_then_writes_without_generation(tmp_path
 def test_edited_yaml_is_rejected_without_overwriting_or_generating(tmp_path, capsys):
     runner, prompts, spec, path = prepared_runner(tmp_path)
     bundle = make_bundle(spec, seed=1729, count=2)
-    bundle["variants"][0]["requirements"] += "An unexpected extra requirement.\n"
+    bundle = replace(bundle, variants=[
+        replace(bundle.variants[0], requirements=bundle.variants[0].requirements + "An unexpected extra requirement.\n"),
+        *bundle.variants[1:],
+    ])
     write_bundle(path, bundle)
     before = path.read_bytes()
     with pytest.raises(ValueError, match="Stale or modified"):
@@ -185,4 +193,20 @@ def test_invalid_yaml_fails_explicitly_without_generation(tmp_path, capsys):
         main(["--workspace", str(tmp_path), "--config", str(config), "--write"])
     assert error.value.code == 2
     assert "Robustness preparation failed" in capsys.readouterr().err
+    assert prompts == []
+
+
+@pytest.mark.parametrize("change", [
+    {"seed": True},
+    {"variants": [{"variant_id": "random-001", "requirements": 42}]},
+    {"variants": []},
+    {"unexpected": "field"},
+])
+def test_invalid_bundle_dto_data_blocks_planning_before_generation(tmp_path, change):
+    runner, prompts, spec, path = prepared_runner(tmp_path)
+    raw = asdict(make_bundle(spec, seed=1729, count=2))
+    raw.update(change)
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="Robustness"):
+        runner.plan(["NET-11"])
     assert prompts == []
