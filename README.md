@@ -30,7 +30,7 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 [robustness-static.yaml](configs/robustness-static.yaml) selects presentation
 perturbations that retain the original requirement wording and values.
 `study.robustness_variants: 0` preserves ordinary execution. A positive value
-requires a matching, hash-bound bundle under
+requires a matching YAML bundle under
 [scenarios/robustness](scenarios/robustness); missing or stale bundles block
 execution before generation.
 

@@ -7,12 +7,12 @@ import hashlib
 import json
 import random
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import yaml
 
 from network_simulation.scenario_context import render_requirements
-from network_simulation.study_state import atomic_json
 
 PROTOCOL = "seeded-requirement-presentation-v1"
 FIELDS = (
@@ -25,6 +25,38 @@ FIELDS = (
 
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class _BundleDumper(yaml.SafeDumper):
+    pass
+
+
+def _represent_string(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
+    return dumper.represent_scalar(
+        "tag:yaml.org,2002:str", value, style="|" if "\n" in value else None,
+    )
+
+
+_BundleDumper.add_representer(str, _represent_string)
+
+
+def write_bundle(path: Path, bundle: dict[str, Any]) -> None:
+    text = yaml.dump(bundle, Dumper=_BundleDumper, sort_keys=False, allow_unicode=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False,
+    ) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(text)
+        except OSError:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def make_bundle(specification: dict[str, Any], *, seed: int, count: int) -> dict[str, Any]:
@@ -64,23 +96,20 @@ def make_bundle(specification: dict[str, Any], *, seed: int, count: int) -> dict
         variants.append({
             "variant_id": f"random-{len(variants) + 1:03d}",
             "requirements": text,
-            "requirements_sha256": digest(text),
         })
         if len(variants) == count:
             break
     if len(variants) != count:
         raise ValueError(f"{scenario_id}: not enough distinct presentation variants; reduce the count.")
     return {
-        "schema_version": 1, "protocol": PROTOCOL, "scenario_id": scenario_id,
-        "seed": seed, "count": count,
-        "specification_sha256": digest(yaml.safe_dump(specification, sort_keys=True)),
-        "original_requirements_sha256": digest(original),
+        "schema_version": 2, "protocol": PROTOCOL, "scenario_id": scenario_id,
+        "seed": seed,
         "variants": variants,
     }
 
 
 def bundle_path(workspace: Path, scenario_id: str, seed: int, count: int) -> Path:
-    return workspace / "scenarios" / "robustness" / scenario_id / f"seed-{seed}-n{count}.json"
+    return workspace / "scenarios" / "robustness" / scenario_id / f"seed-{seed}-n{count}.yaml"
 
 
 def load_variants(
@@ -92,7 +121,7 @@ def load_variants(
             f"Missing robustness bundle: {path}. Generate it with "
             "python -m network_simulation.robustness --config <config> --write."
         )
-    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
     expected = make_bundle(specification, seed=seed, count=count)
     if saved != expected:
         raise ValueError(f"Stale or modified robustness bundle: {path}. Use a new seed/count or explicitly archive the old bundle.")
@@ -174,12 +203,11 @@ def main(argv: list[str] | None = None) -> int:
             for key, value in plan["scenarios"].items()
         ]
         for path, bundle in bundles:
-            if path.exists() and json.loads(path.read_text(encoding="utf-8")) != bundle:
+            if path.exists() and yaml.safe_load(path.read_text(encoding="utf-8")) != bundle:
                 raise ValueError(f"Refusing to overwrite a different bundle: {path}")
         if args.write:
             for path, bundle in bundles:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_json(path, bundle)
+                write_bundle(path, bundle)
         print(json.dumps({
             "paid_execution": False, "written": args.write,
             "seed": seed, "random_variants_per_scenario": count,
