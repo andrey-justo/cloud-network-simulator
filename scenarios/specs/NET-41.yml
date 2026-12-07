@@ -1,0 +1,12 @@
+name: Private headquarters connectivity
+objective: Connect a cloud application network to an externally managed headquarters network over encrypted private communication.
+family: hybrid
+acceptance_criteria:
+  - Cloud applications can reach the headquarters range 10.120.0.0/16.
+  - Headquarters clients can reach the cloud application range over the same private connection.
+  - Application addresses do not overlap the headquarters range.
+security_requirements:
+  - The connection protects traffic in transit.
+architectural_requirements:
+  - The headquarters gateway is external, with documentation address 198.51.100.10.
+  - Generate cloud-side infrastructure only and use non-production authentication placeholders.

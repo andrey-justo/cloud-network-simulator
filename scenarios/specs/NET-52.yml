@@ -1,0 +1,9 @@
+name: Regional network separation with common administration
+objective: Provide private application networks in two regions while retaining a shared trusted administration path.
+family: regional_resilience
+acceptance_criteria:
+  - Each region has distinct private application address space.
+  - Administrators can privately reach approved management endpoints in either region.
+  - Unrelated application traffic cannot use the administration network as a cross-region transit path.
+architectural_requirements:
+  - Application replication is external to the network configuration and must not be implemented as generated workloads.

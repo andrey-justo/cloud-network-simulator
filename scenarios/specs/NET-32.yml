@@ -1,0 +1,10 @@
+name: Kubernetes address planning with growth headroom
+objective: Provision a managed Kubernetes environment with address capacity for growth without conflicting with existing enterprise networks.
+family: kubernetes
+acceptance_criteria:
+  - Node, pod and service addressing does not overlap the existing enterprise range 10.100.0.0/16.
+  - Address planning accommodates at least 200 nodes and 30 pods per node.
+  - Cluster services remain privately reachable.
+architectural_requirements:
+  - Explainable address choices are represented in the generated cloud infrastructure, not external scripts.
+  - Do not generate application workloads or Kubernetes manifests.

@@ -1,0 +1,12 @@
+name: Dynamically learned hybrid routes
+objective: Exchange approved network routes dynamically between an external enterprise and the cloud.
+family: hybrid
+acceptance_criteria:
+  - The cloud-side connection supports BGP route exchange with the enterprise.
+  - The enterprise range 10.122.0.0/16 is privately reachable.
+  - Only intended cloud application ranges are advertised to the enterprise.
+security_requirements:
+  - Do not advertise a default internet route to the enterprise.
+architectural_requirements:
+  - The external peer uses private ASN 64520 and documentation address 198.51.100.30.
+  - Generate cloud-side routing and encrypted connectivity, not device configurations.

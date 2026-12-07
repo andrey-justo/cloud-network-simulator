@@ -1,0 +1,10 @@
+name: Scoped private DNS across environments
+objective: Publish environment-specific private service names without leaking development names into production.
+family: dns
+acceptance_criteria:
+  - Development resolves names under dev.internal.example only within its approved private networks.
+  - Production resolves names under prod.internal.example only within its approved private networks.
+  - An operations network can resolve both namespaces for administration.
+security_requirements:
+  - Neither namespace is publicly authoritative.
+  - DNS reachability does not imply unrestricted application connectivity.

@@ -1,0 +1,11 @@
+name: Restricted Kubernetes maintenance network
+objective: Allow a dedicated operations network to maintain a managed Kubernetes cluster without granting equivalent access to application networks.
+family: kubernetes
+acceptance_criteria:
+  - The operations range 10.113.0.0/24 can reach the private cluster administration endpoint.
+  - Other enterprise ranges do not receive cluster administration access.
+  - Nodes can reach required managed control-plane services.
+security_requirements:
+  - No public administration endpoint or publicly addressed worker nodes are introduced.
+architectural_requirements:
+  - Application authorization and Kubernetes role definitions are external to this cloud-side configuration.

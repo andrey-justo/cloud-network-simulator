@@ -1,0 +1,10 @@
+name: Kubernetes access from an external operations center
+objective: Administer a private managed Kubernetes cluster from an external operations center over encrypted hybrid connectivity.
+family: kubernetes_hybrid
+acceptance_criteria:
+  - Operations clients in 10.131.0.0/24 can reach the cluster's private administration endpoint.
+  - Nodes and cluster administration are not publicly exposed.
+  - Application networks do not gain equivalent administration access.
+architectural_requirements:
+  - The operations center is external and its device configuration must not be generated.
+  - Generate only cloud-side hybrid, cluster and network infrastructure, with no Kubernetes manifests.

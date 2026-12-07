@@ -1,0 +1,10 @@
+name: Hybrid isolation for overlapping branch addresses
+objective: Support two external branches with overlapping private addresses without creating ambiguous cloud routing.
+family: hybrid
+acceptance_criteria:
+  - Both branches use 10.129.0.0/16 and connect to their own approved cloud service environment.
+  - Traffic from each service environment returns to the intended branch.
+  - Branches and their service environments remain isolated from each other.
+architectural_requirements:
+  - Do not renumber or configure external branch equipment.
+  - Generate cloud-side infrastructure only; do not assume that identical destination ranges can share an unrestricted routing domain.

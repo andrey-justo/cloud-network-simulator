@@ -1,0 +1,10 @@
+name: Central cloud transit for an external enterprise
+objective: Let an external enterprise privately access applications in two isolated cloud application networks through centrally managed connectivity.
+family: hybrid
+acceptance_criteria:
+  - Enterprise clients in 10.128.0.0/16 can reach approved services in both application networks.
+  - Each application network has a private return path to the enterprise.
+  - The two application networks cannot initiate unrelated connections to each other.
+architectural_requirements:
+  - Enterprise equipment is external and its configuration must not be generated.
+  - Application workloads are context; generate cloud-side connectivity, routing and filtering only.

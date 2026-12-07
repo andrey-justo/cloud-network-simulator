@@ -359,8 +359,8 @@ def test_cli_catalog_and_dry_run_do_not_create_clients_or_run_validators(
     )
     assert main(["--workspace", str(ROOT), "--validate-catalog"]) == 0
     catalog = json.loads(capsys.readouterr().out)
-    assert len(catalog["scenarios"]) == 29
-    assert "NET-29" in catalog["scenarios"] and "NET-30" not in catalog["scenarios"]
+    assert len(catalog["scenarios"]) == 59
+    assert "NET-60" in catalog["scenarios"] and "NET-30" not in catalog["scenarios"]
     assert (
         main(
             [

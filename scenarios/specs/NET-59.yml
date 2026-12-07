@@ -1,0 +1,9 @@
+name: Temporary private partner onboarding
+objective: Prepare a separately identifiable private access path for a temporary partner without widening permanent application access.
+family: partner_access
+acceptance_criteria:
+  - Partner clients in 10.136.0.0/24 can reach only the approved application service on TCP port 443.
+  - The partner cannot access management, database or unrelated application networks.
+  - Partner-specific connectivity and filtering can be removed without removing permanent internal connectivity.
+architectural_requirements:
+  - Partner systems and workloads remain external to the generated cloud-side network configuration.

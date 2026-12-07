@@ -1,0 +1,12 @@
+name: Kubernetes private access to enterprise services
+objective: Connect a private managed Kubernetes cluster to existing private database and artifact services.
+family: kubernetes
+acceptance_criteria:
+  - Cluster nodes can reach the database network 10.110.0.0/24 on TCP port 5432.
+  - Cluster nodes can reach the artifact network 10.111.0.0/24 on TCP port 443.
+  - Return traffic follows a valid private route.
+security_requirements:
+  - Neither enterprise service requires a public endpoint for this connectivity.
+  - Other unsolicited access from the cluster to these service networks is blocked.
+architectural_requirements:
+  - The external services are context, not workloads to generate or deploy.

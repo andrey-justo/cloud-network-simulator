@@ -1,0 +1,10 @@
+name: Hybrid private-name resolution
+objective: Allow cloud workloads and an external enterprise to resolve each other's private service names.
+family: hybrid
+acceptance_criteria:
+  - Cloud workloads resolve enterprise names under corp.example through the enterprise resolver.
+  - Enterprise clients can resolve cloud names under cloud.internal.example through a privately reachable cloud-side DNS path.
+  - Public DNS behavior is not replaced by an enterprise-only forwarding rule.
+architectural_requirements:
+  - Enterprise DNS is external at 10.123.0.10 and private connectivity to 10.123.0.0/16 must be represented.
+  - Generate cloud-side connectivity and DNS integration only.

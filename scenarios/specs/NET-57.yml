@@ -1,0 +1,10 @@
+name: Disaster-recovery hybrid network foundation
+objective: Prepare a secondary-region private cloud network for enterprise access during a primary-region outage.
+family: hybrid_resilience
+acceptance_criteria:
+  - The external enterprise range 10.134.0.0/16 has a private encrypted path to the secondary region.
+  - Secondary application addressing does not overlap primary-region or enterprise ranges.
+  - Secondary-region access does not depend on a cloud-side gateway located only in the primary region.
+architectural_requirements:
+  - Application replication and failover automation are external and must not be generated.
+  - Generate cloud-side network infrastructure only.

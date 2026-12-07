@@ -1,0 +1,10 @@
+name: Multi-zone Kubernetes network continuity
+objective: Distribute a private managed Kubernetes cluster across failure zones while retaining its required network connectivity.
+family: kubernetes
+acceptance_criteria:
+  - Node capacity spans at least two availability zones.
+  - A single-zone failure does not remove every private administration or external egress path.
+  - Address allocations allow replacement nodes without renumbering healthy nodes.
+architectural_requirements:
+  - This scenario concerns infrastructure configuration, not proof of workload availability.
+  - Do not generate workload manifests or runtime test machines.

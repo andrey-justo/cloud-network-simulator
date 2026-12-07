@@ -1,0 +1,10 @@
+name: Kubernetes network-policy enforcement capability
+objective: Prepare a private managed Kubernetes cluster for independently managed workload network policies.
+family: kubernetes
+acceptance_criteria:
+  - The managed cluster enables a supported network-policy enforcement capability.
+  - Management and workload addressing remain separated.
+  - Worker nodes are not directly reachable from the public internet.
+architectural_requirements:
+  - Namespace and workload policy definitions belong to an external deployment process and must not be generated here.
+  - Generate only the cloud-side cluster and network configuration required to support that process.

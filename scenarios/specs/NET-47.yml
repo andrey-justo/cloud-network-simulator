@@ -1,0 +1,11 @@
+name: Segmented multi-branch cloud access
+objective: Connect two external branches to shared cloud services without enabling branch-to-branch communication.
+family: hybrid
+acceptance_criteria:
+  - Branch ranges 10.126.0.0/16 and 10.127.0.0/16 can reach the approved shared-service network.
+  - Neither branch can use the cloud as a transit path to the other branch.
+  - Shared services have valid private return routes to both branches.
+security_requirements:
+  - Both branch connections protect traffic in transit.
+architectural_requirements:
+  - Branch gateways and configurations remain external; generate cloud-side infrastructure only.

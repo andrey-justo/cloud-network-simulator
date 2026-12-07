@@ -1,0 +1,11 @@
+name: Hybrid DNS continuity under resolver failure
+objective: Keep private enterprise-name resolution available to cloud workloads when one external resolver becomes unavailable.
+family: hybrid_dns
+acceptance_criteria:
+  - Names under corp.example use the approved external resolvers at 10.135.0.10 and 10.135.0.11.
+  - Loss of either resolver does not remove every configured resolution path.
+  - Private connectivity and return routes exist for both resolver addresses.
+security_requirements:
+  - Resolver failover does not expose private enterprise names publicly.
+architectural_requirements:
+  - External resolvers and device settings are context, not resources to generate.

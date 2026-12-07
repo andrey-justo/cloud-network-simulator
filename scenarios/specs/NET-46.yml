@@ -1,0 +1,10 @@
+name: Private primary connection with VPN backup
+objective: Prepare cloud-side enterprise connectivity with a dedicated private primary path and an encrypted internet-based backup.
+family: hybrid
+acceptance_criteria:
+  - Routing prefers the primary private path when both paths are available.
+  - The enterprise range 10.125.0.0/16 retains a backup route when the primary path is unavailable.
+  - A backup connection does not create an unintended default route for unrelated cloud traffic.
+architectural_requirements:
+  - Carrier delivery and on-premises equipment are external prerequisites, not resources to provision.
+  - Use clearly synthetic identifiers for externally supplied connection details and do not generate device configurations.

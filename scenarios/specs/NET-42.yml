@@ -1,0 +1,10 @@
+name: Redundant branch VPN connectivity
+objective: Keep an external branch connected to private cloud applications if one VPN path fails.
+family: hybrid
+acceptance_criteria:
+  - At least two independent encrypted paths connect the branch and cloud networks.
+  - Failure of one cloud-side termination does not remove all branch connectivity.
+  - Traffic has a usable return route on the surviving path.
+architectural_requirements:
+  - The branch range is 10.121.0.0/16 and its external gateway addresses are 198.51.100.20 and 198.51.100.21.
+  - On-premises devices are external; generate only cloud-side resources with synthetic authentication material.

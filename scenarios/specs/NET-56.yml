@@ -1,0 +1,10 @@
+name: Kubernetes network migration without address collision
+objective: Prepare a replacement managed Kubernetes environment that can coexist privately with an existing cluster during migration.
+family: kubernetes_migration
+acceptance_criteria:
+  - Replacement node, pod and service ranges do not overlap the existing cluster ranges 10.132.0.0/16 and 10.133.0.0/16.
+  - Both environments can privately reach the same approved artifact and database services.
+  - Replacement administration is reachable only from the trusted management network.
+architectural_requirements:
+  - The existing cluster is external context and must not be recreated or modified.
+  - Generate replacement cloud-side infrastructure only, not migration scripts or workload manifests.

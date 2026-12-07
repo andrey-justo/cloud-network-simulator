@@ -1,0 +1,10 @@
+name: Restricted egress for separate private tiers
+objective: Give private application and batch-processing tiers different outbound access policies without allowing inbound internet access.
+family: egress
+acceptance_criteria:
+  - Applications can reach approved external HTTPS services.
+  - Batch-processing workers have no general internet route but retain private access to internal data services.
+  - Both tiers retain private management and DNS access.
+security_requirements:
+  - Neither tier receives publicly addressed workloads.
+  - Unsolicited inbound internet traffic is blocked.
