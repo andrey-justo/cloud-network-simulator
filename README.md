@@ -56,26 +56,14 @@ is supplied. Budgeted execution requires available model billing information
 and fails explicitly when it cannot establish the required budget context.
 Do not start or resume model judging without explicit budget authorization.
 
-### Offline reference similarity
+### Deferred reference similarity
 
-The optional `metrics` extra supports exact text match and SacreBLEU token BLEU;
-the `codebert` extra additionally supports cosine similarity with a
-locally prepared CodeBERT model. Token BLEU is lexical similarity, not CodeBLEU
-or a correctness score.
-
-```powershell
-.\.venv\Scripts\python.exe -m network_simulation.secondary_metrics --run results\<completed-run> --output reports\<new-metrics-file>.json
-```
-
-Reference preparation and approval are documented in
-[expected_results/README.md](experiments/expected_results/README.md).
-This evaluation track is incomplete: independently reviewed ground truth is
-not yet available for every scenario/target, so full-corpus similarity results
-cannot be claimed.
-Missing references, generation failures, and disabled embeddings retain explicit
-statuses and null scores. The scorer never sends generated source to a model
-service, changes the original run, or introduces references into generation
-prompts. Model download/setup is a separate explicit operation.
+Reference-similarity metrics and their ground-truth corpus are deferred in
+[issue #8](https://github.com/andrey-justo/cloud-network-simulator/issues/8).
+Independently reviewed references are not available for every scenario/target;
+full-corpus similarity evaluation is not complete. The scorer and its optional
+dependencies are not included in the active implementation. Similarity would
+not establish requirement correctness or runtime behavior.
 
 ### Seeded prompt robustness
 
