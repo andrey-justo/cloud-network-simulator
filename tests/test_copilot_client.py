@@ -412,6 +412,8 @@ def test_configuration_and_planning_need_neither_azure_credentials_nor_sdk_start
     config.llm = LLMConfig(provider="copilot", model_name="test-model")
     config.study.models = ["test-model"]
     path = tmp_path / "config.yaml"
+    config.validation.run_checkov = False
+    config.validation.run_opa_policies = False
     config.save_yaml(str(path))
     loaded = POCConfig.load_yaml(str(path))
     client = loaded.llm.create_client()
@@ -436,6 +438,8 @@ def test_all_requested_models_are_checked_before_any_trial(sdk, tmp_path):
     config = POCConfig()
     config.llm.provider = "copilot"
     config.study.models = ["test-model", "unavailable"]
+    config.validation.run_checkov = False
+    config.validation.run_opa_policies = False
     config.experiment.output_directory = str(tmp_path / "results")
     runner = ControlledStudyRunner(workspace_dir=ROOT, config=config)
     result = runner.run(["NET-01"])
@@ -457,6 +461,7 @@ def test_copilot_study_accounts_for_shared_generation_without_azure_token_prices
 ):
     import json
 
+    sdk.events[1].content = "param fixture string = 'generated'\n"
     config = POCConfig()
     config.llm = LLMConfig(provider="copilot", model_name="test-model")
     config.study.models = ["test-model"]
