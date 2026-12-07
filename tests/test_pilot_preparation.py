@@ -8,7 +8,6 @@ from network_simulation.azure_responses_client import AzureResponsesClient
 from network_simulation.configuration import LLMConfig, POCConfig
 from network_simulation.live_experiment import LiveExperimentRunner
 from network_simulation.study import ControlledStudyRunner
-from network_simulation.study_acceptance import evaluate_structure
 from network_simulation.validation.bicep_compiler import BicepCompiler
 from network_simulation.validation.checkov_validator import is_checkov_available
 from network_simulation.validation.conftest_validator import ConftestValidator
@@ -164,8 +163,8 @@ def test_entra_configuration_round_trip_and_environment(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("filename", "trials", "calls", "scenarios"),
     [
-        ("pilot-static.yaml", 100, 900, 10),
-        ("smoke-static.yaml", 2, 6, 1),
+        ("pilot-static.yaml", 100, 500, 10),
+        ("smoke-static.yaml", 2, 4, 1),
     ],
 )
 def test_prepared_batches_have_the_exact_requested_shape(
@@ -203,7 +202,6 @@ def test_real_local_validator_smoke_when_tools_are_installed(tmp_path):
     candidate.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     report = runner.validate_candidate(candidate, "NET-01")
     assert all(item["status"] == "passed" for item in report.values()), report
-    assert evaluate_structure(compiled, "NET-01")["status"] == "passed"
     document = json.loads(compiled.read_text(encoding="utf-8"))
     vnet = document["resources"][0]
     subnet = vnet["properties"]["subnets"].pop()
@@ -221,7 +219,6 @@ def test_real_local_validator_smoke_when_tools_are_installed(tmp_path):
         ]
         == "passed"
     )
-    assert evaluate_structure(compiled, "NET-01")["status"] == "passed"
     document["resources"][-1]["name"] = "unrelated/web"
     compiled.write_text(json.dumps(document), encoding="utf-8")
     assert (

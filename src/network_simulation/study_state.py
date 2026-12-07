@@ -8,12 +8,21 @@ import math
 import os
 import time
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterator
 from uuid import uuid4
 
 
 logger = logging.getLogger(__name__)
+
+
+def evidence_path(run: Path, manifest: dict[str, Any], recorded: str) -> Path:
+    flavor = PureWindowsPath if PureWindowsPath(manifest["output_directory"]).is_absolute() else Path
+    relative = flavor(recorded).relative_to(flavor(manifest["output_directory"]))
+    candidate = run.joinpath(*relative.parts).resolve()
+    if not candidate.is_relative_to(run.resolve()):
+        raise ValueError("Evidence resolves outside the selected execution.")
+    return candidate
 
 
 def _nonnegative(value: Any) -> bool:
@@ -98,18 +107,24 @@ def read_checkpoint(directory: Path) -> dict[str, Any]:
     manifest = checkpoint["manifest"]
     if manifest.get("schema_version") != 1 or manifest.get("mode") != "controlled_study":
         raise ValueError("Unsupported checkpoint manifest.")
+    if (
+        manifest.get("workflow_protocol") != "compilation-paired-two-arm-v1"
+        or manifest.get("conditions") != ["one_shot", "tool_feedback"]
+    ):
+        raise ValueError("Checkpoint must use the two-workflow compilation-only protocol.")
     schedule = manifest.get("schedule")
     if not isinstance(manifest.get("study", {}), dict):
         raise ValueError("Checkpoint study configuration is invalid.")
-    human_review = manifest.get("study", {}).get("assessment_mode") == "human_review"
+    if manifest.get("study", {}).get("assessment_mode") != "human_review":
+        raise ValueError("Custom-evaluator checkpoints are no longer supported.")
     trials = manifest.get("trials")
     if not isinstance(schedule, list) or not isinstance(trials, list) or len(trials) > len(schedule):
         raise ValueError("Invalid checkpoint schedule/trials.")
     for trial, job in zip(trials, schedule):
         if not isinstance(job, dict) or not isinstance(trial, dict) or any(
             trial.get(field) != job.get(field)
-            for field in ("scenario_id", "model", "repetition")
-        ) or not isinstance(trial.get("conditions"), dict) or set(trial["conditions"]) != {"one_shot", "blind_refinement", "tool_feedback"}:
+            for field in ("scenario_id", "model", "repetition", "variant_id")
+        ) or trial.get("target", "azure-bicep") != job.get("target", "azure-bicep") or not isinstance(trial.get("conditions"), dict) or set(trial["conditions"]) != {"one_shot", "tool_feedback"}:
             raise ValueError("Checkpoint trials must be a complete prefix of the frozen schedule.")
         for result in trial["conditions"].values():
             if (
@@ -119,15 +134,12 @@ def read_checkpoint(directory: Path) -> dict[str, Any]:
                     "generation_failed", "operational_error",
                 ))
                 or (
-                    not (result.get("accepted") is None and result.get("structural_accepted") is None
+                    not (result.get("accepted") is None
                          and isinstance(result.get("requirement_assessment"), dict)
                          and result.get("requirement_assessment", {}).get("status") == "awaiting_human_review")
-                    if human_review else
-                    any(type(result.get(field)) is not bool for field in ("accepted", "structural_accepted"))
                 )
                 or not _nonnegative(result.get("elapsed_seconds"))
                 or (result.get("cost_usd") is not None and not _nonnegative(result["cost_usd"]))
-                or not isinstance(result.get("cloud"), dict)
                 or not isinstance(result.get("candidates"), list)
                 or not result["candidates"]
             ):

@@ -1,7 +1,6 @@
 name: Stable private DNS alias
 objective: Give an internal service a stable alias independent of its canonical DNS name.
 family: dns
-supported_targets: [azure-bicep, azure-terraform, aws-terraform]
 acceptance_criteria:
   - A private service alias resolves through a canonical internal service name.
   - Both names are available to the intended private workloads.

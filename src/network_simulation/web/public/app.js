@@ -98,11 +98,11 @@ import {CONDITION_LABELS, COMPARISON_METRICS, poolConditions, rankConditions} fr
     }
     $("condition-rows").replaceChildren(...rows);
     const feedback = conditions.tool_feedback;
-    const blind = conditions.blind_refinement;
-    $("comparison").textContent = feedback.acceptanceUnknown || blind.acceptanceUnknown
+    const initial = conditions.one_shot;
+    $("comparison").textContent = feedback.acceptanceUnknown || initial.acceptanceUnknown
       ? "Requirement satisfaction awaits human review. Compare compilation, visible policies, tokens and latency separately; there is no acceptance winner yet."
       : feedback.evaluated
-      ? `Tool feedback minus blind refinement: ${((feedback.accepted - blind.accepted) / feedback.evaluated * 100).toFixed(1)} percentage points in completed paired trials. Preliminary, not a significance claim.`
+      ? `Tool feedback minus one-shot: ${((feedback.accepted - initial.accepted) / feedback.evaluated * 100).toFixed(1)} percentage points in completed paired trials. Preliminary, not a significance claim.`
       : "No completed paired trials to compare yet.";
   }
 

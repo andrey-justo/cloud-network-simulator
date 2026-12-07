@@ -19,7 +19,7 @@ llm:
 validation:
   bicep_syntax: true
   validate_terraform_syntax: true
-  checkov: true
+  checkov: false
   opa: false
 cloud:
   enabled: false

@@ -123,7 +123,7 @@ def make_runner(tmp_path, *, report=None, responses=None, workspace=None):
     runner = LiveExperimentRunner(
         workspace_dir=workspace or Path(__file__).resolve().parents[1],
         config=config, output_directory=tmp_path / "runs",
-        llm_client=lambda prompt: prompts.append(prompt) or "// original candidate\n",
+        llm_client=lambda prompt: prompts.append(prompt) or "// original candidate\nparam fixture string = 'example'\n",
         bicep_compiler=SimpleNamespace(
             executable="fake-bicep", validate=lambda *args: {"status": "passed"},
         ),
@@ -137,6 +137,21 @@ def check_report(*, passed=1, failed=0, skipped=0, parsing_errors=0):
         "passed": passed, "failed": failed, "skipped": skipped,
         "total_checks": passed + failed + skipped, "parsing_errors": parsing_errors,
     }
+
+
+def test_live_runner_preserves_rejected_commentary_without_validating_it(tmp_path):
+    runner, _ = make_runner(tmp_path)
+    runner.llm_client = lambda prompt: "I'll inspect the workspace."
+    runner.validate_candidate = lambda *args: pytest.fail("No source to validate")
+    result = runner.run(["NET-01"])
+    directory = (
+        Path(result["output_directory"]) / "scenarios" / "NET-01" / "T1" / "iteration-01"
+    )
+    assert (directory / "response.txt").read_text() == "I'll inspect the workspace."
+    assert not (directory / "template.bicep").exists()
+    iteration = json.loads((directory / "result.json").read_text())
+    assert iteration["status"] == "generation_failed"
+    assert iteration["response_extraction"]["status"] == "rejected"
 
 
 @pytest.mark.parametrize(("passed", "skipped", "results", "status"), [

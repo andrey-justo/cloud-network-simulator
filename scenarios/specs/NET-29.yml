@@ -1,6 +1,7 @@
 name: Network integration for managed containers
 objective: Reserve an Azure subnet for a managed container service with private network integration.
 family: service-integration
+scope: provider_specific
 supported_targets: [azure-bicep, azure-terraform]
 acceptance_criteria:
   - The subnet is prepared for the managed container service's network integration.

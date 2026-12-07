@@ -18,7 +18,7 @@ llm:
   max_tokens: 8000
 validation:
   bicep_syntax: true
-  checkov: true
-  opa: true
+  checkov: false
+  opa: false
 cloud:
   enabled: false

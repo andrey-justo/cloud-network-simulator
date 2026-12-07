@@ -1,5 +1,5 @@
 poc:
-  name: High-level multi-cloud network specifications - planning only
+  name: High-level multi-cloud network specifications - compilation only
 experiment:
   phase: main
   scenarios: [NET-11, NET-12, NET-13, NET-14, NET-15, NET-16, NET-17, NET-18, NET-19, NET-20, NET-21, NET-22, NET-23, NET-24, NET-25, NET-26, NET-27, NET-28, NET-29, NET-30]
@@ -18,7 +18,7 @@ llm:
 validation:
   bicep_syntax: true
   validate_terraform_syntax: true
-  checkov: true
+  checkov: false
   opa: false
 cloud:
   enabled: false

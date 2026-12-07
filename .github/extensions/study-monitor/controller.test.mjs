@@ -2,6 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createController } from "../../../src/network_simulation/web/controller.mjs";
 
+test("model discovery forwards only an explicit request and never launches a run", async () => {
+  const calls = [];
+  const controller = createController(".", "unused", {
+    runWorker: async (command, input) => {
+      calls.push({command,input});
+      return {models:["model-a","model-b"],provider:"copilot",generation_requests:0};
+    },
+  });
+  const input = {operation:"new",config:"configs/smoke-static.yaml",login:false};
+  assert.deepEqual((await controller.models(input)).models,["model-a","model-b"]);
+  assert.deepEqual(calls,[{command:"models",input}]);
+});
+
 test("execution requires a single-use, confirmed preview and blocks double starts", async () => {
   const calls = [];
   let finish;

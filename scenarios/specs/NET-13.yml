@@ -1,7 +1,6 @@
 name: Private connectivity between two networks
 objective: Connect two independently addressed networks using private connectivity.
 family: peering
-supported_targets: [azure-bicep, azure-terraform, aws-terraform]
 acceptance_criteria:
   - Network address ranges do not overlap.
   - Private traffic can travel in both directions between the networks.

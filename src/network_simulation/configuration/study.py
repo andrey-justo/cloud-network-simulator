@@ -9,7 +9,7 @@ class StudyConfig:
     random_seed: int = 1729
     models: list[str] = field(default_factory=list)
     targets: list[str] = field(default_factory=lambda: ["azure-bicep"])
-    assessment_mode: str = "finite_contract"
+    assessment_mode: str = "human_review"
     input_usd_per_million: float | None = None
     output_usd_per_million: float | None = None
     model_prices: dict[str, list[float]] = field(default_factory=dict)
@@ -17,8 +17,8 @@ class StudyConfig:
 
     def validate(self) -> None:
         from network_simulation.scenario_targets import TARGETS
-        if self.assessment_mode not in ("finite_contract", "human_review"):
-            raise ValueError("study.assessment_mode must be finite_contract or human_review.")
+        if self.assessment_mode != "human_review":
+            raise ValueError("Custom scenario evaluation has been removed; study.assessment_mode must be human_review.")
 
         if (
             not isinstance(self.targets, list) or not self.targets
@@ -63,3 +63,8 @@ class StudyConfig:
             raise ValueError(
                 "study.model_prices maps model IDs to [input, output] USD per million tokens."
             )
+
+
+@dataclass
+class CloudStudyConfig:
+    enabled: bool = False

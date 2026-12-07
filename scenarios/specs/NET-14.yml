@@ -1,7 +1,6 @@
 name: Hub and isolated spokes
 objective: Connect two spoke networks to a shared hub without enabling direct spoke transit.
 family: peering
-supported_targets: [azure-bicep, azure-terraform, aws-terraform]
 acceptance_criteria:
   - Each spoke can reach shared services in the hub privately.
   - All network address ranges are disjoint.

@@ -1,6 +1,7 @@
 name: Dual-stack private network
 objective: Support both IPv4 and IPv6 addressing for workloads in an Azure network.
 family: addressing
+scope: provider_specific
 supported_targets: [azure-bicep, azure-terraform]
 acceptance_criteria:
   - The network and workload subnet support both address families.

@@ -21,8 +21,10 @@ async function fixture(t) {
   const manifest = {
     schema_version: 1, mode: "controlled_study", status: "started",
     provider: "copilot", output_directory: run, cloud: { enabled: false },
+    study: { assessment_mode: "human_review", max_iterations: 2 },
+    workflow_protocol: "compilation-paired-two-arm-v1", conditions: [...ARMS],
     created_at_utc: "2026-10-25T19:00:00Z", models: ["model-a", "model-b"],
-    maximum_generation_requests: 6,
+    maximum_generation_requests: 4,
     schedule: [
       { scenario_id: "NET-01", model: "model-a", repetition: 1 },
       { scenario_id: "NET-01", model: "model-b", repetition: 1 },
@@ -30,15 +32,11 @@ async function fixture(t) {
     trials: [{
       scenario_id: "NET-01", model: "model-a", repetition: 1,
       conditions: Object.fromEntries(ARMS.map((arm, index) => [arm, {
-        accepted: index === 2, structural_accepted: index === 2,
-        visible_checks_passed: index === 2, generation_failed: false,
+        accepted: null, requirement_assessment: { status: "awaiting_human_review" },
+        visible_checks_passed: index === 1, generation_failed: false,
         operational_error: false, attempts: index === 0 ? 1 : 2,
         elapsed_seconds: 10 * (index + 1), cost_usd: null,
-        candidates: [candidates[index]], new_security_check_failures: [],
-        structural_evaluations: [{
-          status: index === 2 ? "passed" : "failed",
-          checks: [{ id: "required-resource", status: index === 2 ? "passed" : "failed" }],
-        }],
+        candidates: index === 0 ? [candidates[0]] : [candidates[0], candidates[index]],
       }])),
     }],
   };
@@ -46,10 +44,9 @@ async function fixture(t) {
   for (const [index, candidate] of candidates.entries()) {
     await save(path.join(candidate, "validation.json"), {
       bicep: { status: index ? "passed" : "failed" },
-      checkov: { status: index === 2 ? "passed" : "failed" },
-      conftest: { status: index === 2 ? "passed" : "skipped" },
     });
   }
+
   await save(path.join(run, "calls.json"), [
     { model: "model-a", status: "generated", usage: { input_tokens: 10, output_tokens: 5 }, cost_usd: null },
     { model: "model-a", status: "generated", usage: null, cost_usd: null },
@@ -62,6 +59,59 @@ async function fixture(t) {
   });
   return state;
 }
+
+test("robustness variants have unique identities and are filtered instead of pooled", async t => {
+  const f = await fixture(t);
+  const original = {...f.manifest.trials[0],variant_id:"original"};
+  const variant = {...original,variant_id:"random-001"};
+  f.manifest.trials = [original,variant];
+  f.manifest.schedule = f.manifest.trials.map(({scenario_id,model,repetition,variant_id}) =>
+    ({scenario_id,model,repetition,variant_id}));
+  await save(path.join(f.run,"manifest.json"),f.manifest);
+  assert.doesNotThrow(() => validateManifest(f.manifest));
+  const snapshot = await loadSnapshot(f.results,f.id);
+  assert.equal(snapshot.variant,"original");
+  assert.equal(snapshot.total,1);
+  assert.equal(snapshot.executionTotal,2);
+  assert.deepEqual(snapshot.variants,["original","random-001"]);
+  const changed = await loadSnapshot(f.results,f.id,undefined,"random-001");
+  assert.equal(changed.completed,1);
+  assert.ok(changed.trials.every(row => row.variant === "random-001"));
+  await assert.rejects(loadSnapshot(f.results,f.id,undefined,"missing"),/prompt variant/);
+});
+
+test("authenticated model discovery uses same-origin JSON and never starts an execution", async t => {
+  const f = await fixture(t);
+  const calls = [];
+  f.monitor = await createMonitor(f.workspace, { controller: {
+    models: async input => {
+      calls.push(input);
+      return {models:["model-a"],provider:"copilot",generation_requests:0};
+    },
+    close() {},
+  }});
+  const endpoint = f.monitor.url + "/api/models";
+  const rejected = await fetch(endpoint, {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  assert.equal(rejected.status,403);
+  await rejected.arrayBuffer();
+  const input = {operation:"new",config:"configs/smoke-static.yaml",login:false};
+  const response = await fetch(endpoint, {
+    method:"POST",headers:{"Origin":f.monitor.url,"Content-Type":"application/json"},body:JSON.stringify(input),
+  });
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).models,["model-a"]);
+  assert.deepEqual(calls,[input]);
+});
+
+test("obsolete workflow headers are rejected even without completed trials", async t => {
+  const f = await fixture(t);
+  f.manifest.trials = [];
+  delete f.manifest.workflow_protocol;
+  assert.throws(() => validateManifest(f.manifest), /two-workflow/);
+  f.manifest.workflow_protocol = "compilation-paired-two-arm-v1";
+  f.manifest.conditions = ["one_shot", "blind_refinement", "tool_feedback"];
+  assert.throws(() => validateManifest(f.manifest), /two-workflow/);
+});
 
 test("dead runners are interrupted, not indefinitely running",async t=>{
   const f=await fixture(t);
@@ -94,19 +144,19 @@ test("operational retry provenance stays visible with current metrics and author
 test("recovery checkpoints keep monitor, ledger, details and downloads consistent",async t=>{
   const f=await fixture(t);
   const manifest=structuredClone(f.manifest);
-  manifest.trials[0].conditions.one_shot.accepted=true;
+  manifest.trials[0].conditions.one_shot.visible_checks_passed=true;
   const calls=[{model:"model-a",status:"generated",usage:{input_tokens:99,output_tokens:1},cost_usd:null}];
   await save(path.join(f.run,"checkpoint-recovery-"+"a".repeat(32)+".json"),{schema_version:1,manifest,calls});
   const data=await loadSnapshot(f.results,f.id);
-  assert.equal(data.conditions.one_shot.accepted,1);
+  assert.equal(data.conditions.one_shot.visiblePassed,1);
   assert.equal(data.usage.inputTokens,99);
   assert.ok(data.warnings.some(message=>message.includes("recovery checkpoint")));
   assert.equal((await listRuns(f.results))[0].completed,1);
   const detail=await loadDetail(f.results,new URLSearchParams({run:f.id,trial:"0",arm:"one_shot"}));
-  assert.equal(detail.accepted,true);
+  assert.equal(detail.accepted,null);
   f.monitor=await createMonitor(f.workspace,{run:f.id});
   const downloadedManifest=await (await fetch(f.monitor.url+"/api/download/manifest")).json();
-  assert.equal(downloadedManifest.trials[0].conditions.one_shot.accepted,true);
+  assert.equal(downloadedManifest.trials[0].conditions.one_shot.visible_checks_passed,true);
   assert.deepEqual(await (await fetch(f.monitor.url+"/api/download/calls")).json(),calls);
 });
 
@@ -115,16 +165,15 @@ test("aggregates exact progress, paired denominators, compilation and known usag
   const data = await loadSnapshot(f.results, f.id);
   assert.equal(data.completed, 1);
   assert.equal(data.total, 2);
-  assert.equal(data.trials.length, 3);
+  assert.equal(data.trials.length, 2);
   assert.equal(data.generationRequests, 3);
-  assert.equal(data.maximumGenerationRequests, 6);
+  assert.equal(data.maximumGenerationRequests, 4);
   assert.equal(data.conditions.one_shot.compilationFailed, 1);
-  assert.equal(data.conditions.blind_refinement.compilationPassed, 1);
-  assert.equal(data.conditions.blind_refinement.accepted, 0);
-  assert.equal(data.conditions.tool_feedback.accepted, 1);
+  assert.equal(data.conditions.tool_feedback.compilationPassed, 1);
+  assert.equal(data.conditions.tool_feedback.accepted, 0);
   assert.equal(data.conditions.tool_feedback.evaluated, 1);
   assert.equal(data.conditions.tool_feedback.meanAttempts, 2);
-  assert.equal(data.conditions.tool_feedback.meanElapsedSeconds, 30);
+  assert.equal(data.conditions.tool_feedback.meanElapsedSeconds, 20);
   assert.equal(data.models[1].conditions.one_shot.meanElapsedSeconds, null);
   const {byModel,byModelCondition,...usage}=data.usage;
   assert.deepEqual(usage, { knownRequests: 2, unknownRequests: 1, inputTokens: 30, outputTokens: 15, costUsd: null });
@@ -138,7 +187,7 @@ test("aggregates exact progress, paired denominators, compilation and known usag
   const modelB = data.scenarios[0].models.find(entry => entry.model === "model-b");
   assert.equal(modelA.completed, 1);
   assert.equal(modelA.total, 1);
-  assert.equal(modelA.conditions.tool_feedback.accepted, 1);
+  assert.equal(modelA.conditions.tool_feedback.accepted, 0);
   assert.equal(modelA.conditions.tool_feedback.evaluated, 1);
   assert.equal(modelA.conditions.one_shot.compilationFailed, 1);
   assert.equal(modelB.completed, 0);
@@ -152,9 +201,7 @@ test("human review remains unassessed and never invokes the shape interpreter",a
   f.manifest.scenarios={"NET-01":{contract:{version:"human-review-v1"}}};
   for(const condition of Object.values(f.manifest.trials[0].conditions)) {
     condition.accepted=null;
-    condition.structural_accepted=null;
     condition.requirement_assessment={status:"awaiting_human_review"};
-    condition.structural_evaluations=[{status:"not_assessed",checks:[]}];
   }
   await save(path.join(f.run,"manifest.json"),f.manifest);
   const data=await loadSnapshot(f.results,f.id);
@@ -167,25 +214,24 @@ test("human review remains unassessed and never invokes the shape interpreter",a
   assert.equal(detail.checks.length,0);
   assert.ok(detail.gates.some(gate=>gate.name==="Human requirement review" && gate.status==="not_assessed"));
   delete f.manifest.study;
-  assert.throws(()=>validateManifest(f.manifest),/Invalid one_shot/);
+  assert.throws(()=>validateManifest(f.manifest),/Custom-evaluator/);
 });
 
 test("usage separates unique requests from shared attribution and retains partial known tokens",async t=>{
   const f=await fixture(t);
   const conditions=f.manifest.trials[0].conditions;
   conditions.one_shot.usage_accounting={known_requests:1,unknown_requests:0,input_tokens:10,output_tokens:5};
-  conditions.blind_refinement.usage_accounting={known_requests:1,unknown_requests:1,input_tokens:10,output_tokens:5};
-  conditions.tool_feedback.usage_accounting={known_requests:2,unknown_requests:0,input_tokens:30,output_tokens:15};
+  conditions.tool_feedback.usage_accounting={known_requests:1,unknown_requests:1,input_tokens:10,output_tokens:5};
   await save(path.join(f.run,"manifest.json"),f.manifest);
   const data=await loadSnapshot(f.results,f.id);
   assert.equal(data.usage.inputTokens,30);
   const attributed=data.usage.byModelCondition.filter(value=>value.model==="model-a");
-  assert.equal(attributed.reduce((sum,value)=>sum+value.inputTokens,0),50);
+  assert.equal(attributed.reduce((sum,value)=>sum+value.inputTokens,0),20);
   assert.equal(attributed[1].knownRequests,1);
   assert.equal(attributed[1].unknownRequests,1);
   assert.equal(attributed[1].inputTokens,10);
   assert.equal(attributed[1].meanElapsedSeconds,20);
-  conditions.blind_refinement.usage_accounting.unknown_requests=0;
+  conditions.tool_feedback.usage_accounting.unknown_requests=0;
   await save(path.join(f.run,"manifest.json"),f.manifest);
   await assert.rejects(loadSnapshot(f.results,f.id),/Invalid workflow usage/);
 });
@@ -239,6 +285,40 @@ test("zero completed trials have undefined means and missing ledger remains unkn
   assert.equal(data.generationRequests, null);
   assert.equal(data.usage.inputTokens, null);
   assert.ok(data.warnings.some((warning) => warning.includes("Call ledger unavailable")));
+});
+
+test("one neutral scenario retains independent cloud/method denominators without suffixed scenario IDs", async t => {
+  const f = await fixture(t);
+  const targets = ["azure-bicep", "azure-terraform", "aws-terraform", "gcp-terraform"];
+  const original = structuredClone(f.manifest.trials[0]);
+  f.manifest.scenario_layout = "independent-intent-target-matrix-v1";
+  f.manifest.scenarios = {"NET-11": {intent:"NET-11", scope:"portable"}};
+  f.manifest.schedule = targets.map(target => ({scenario_id:"NET-11",target,model:"model-a",repetition:1}));
+  f.manifest.trials = [];
+  for (const [index, job] of f.manifest.schedule.entries()) {
+    const trial = {...structuredClone(original), ...job};
+    for (const arm of ARMS) {
+      const directory = path.join(f.run, `trial-${index+1}`, arm);
+      trial.conditions[arm].candidates = [directory];
+      await save(path.join(directory,"validation.json"), {
+        [job.target === "azure-bicep" ? "bicep" : "terraform"]: {status:index === 2 ? "failed" : "passed"},
+        checkov:{status:"disabled"},conftest:{status:"disabled"},
+      });
+    }
+    f.manifest.trials.push(trial);
+  }
+  await save(path.join(f.run,"manifest.json"),f.manifest);
+  for (const target of targets) {
+    const data = await loadSnapshot(f.results,f.id,target);
+    assert.equal(data.total,1);
+    assert.equal(data.completed,1);
+    assert.equal(data.executionTotal,4);
+    assert.equal(data.scenarios.length,1);
+    assert.equal(data.scenarios[0].scenario,"NET-11");
+    assert.equal(data.conditions.one_shot.compilationPassed,target === "aws-terraform" ? 0 : 1);
+    assert.equal(data.trials.length,ARMS.length);
+    assert.deepEqual(data.targets,targets);
+  }
 });
 
 test("malformed optional artifacts are explicit warnings, not zero/success-shaped defaults", async (t) => {
@@ -335,6 +415,10 @@ test("HTTP serves the UI and metrics and enforces read-only, origin, size and pa
   assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
   assert.match(await page.text(), /Execution monitor/);
   assert.equal((await fetch(`${monitor.url}/app.js`)).status, 200);
+  const bundle = await fetch(`${monitor.url}/app.js`);
+  assert.match(bundle.headers.get("content-type"), /javascript/);
+  assert.ok((await bundle.text()).length > 10000, "Serve the packaged application, not a development loader.");
+  assert.equal((await fetch(`${monitor.url}/comparison.mjs`)).status, 200);
   const progress = await (await fetch(`${monitor.url}/api/state`)).json();
   assert.equal(progress.completed, 1);
   const invalidHostStatus = await new Promise((resolve, reject) => {
@@ -373,21 +457,20 @@ test("an empty workspace opens without creating fake executions", async (t) => {
   assert.equal((await monitor.snapshot()).run, f.id);
 });
 
-test("outcome details distinguish visible passes from independent benchmark rejection", async (t) => {
+test("outcome details keep compiler passes separate from unassessed requirements", async (t) => {
   const f = await fixture(t);
   const result = f.manifest.trials[0].conditions.one_shot;
   result.visible_checks_passed = true;
-  result.structural_evaluations = [{status:"failed",checks:[{id:"bounded-resource-types-and-scope",status:"failed"}]}];
   await save(path.join(f.run,"manifest.json"), f.manifest);
   await save(path.join(f.candidates[0],"validation.json"), {bicep:{status:"passed"},checkov:{status:"passed"},conftest:{status:"passed"}});
   const detail = await loadDetail(f.results, new URLSearchParams({run:f.id,trial:"0",arm:"one_shot"}));
-  assert.match(detail.summary, /Compilation and enabled policy checks passed/);
-  assert.match(detail.summary, /not necessarily invalid or unsafe/);
-  assert.match(detail.stopping, /do not enter repair prompts/);
+  assert.match(detail.summary, /Compiler\/provider validation passed/);
+  assert.match(detail.summary, /not been assessed/);
+  assert.match(detail.stopping, /does not control stopping/);
   assert.match(detail.stopping, /One-shot/);
-  assert.equal(detail.accepted, false);
-  assert.equal(detail.gates.find(g => g.name === "Independent scenario contract").status, "failed");
-  assert.ok(detail.gates.slice(0,4).every(gate => gate.status === "passed"));
+  assert.equal(detail.accepted, null);
+  assert.equal(detail.gates.find(g => g.name === "Human requirement review").status, "not_assessed");
+  assert.ok(detail.gates.slice(0,2).every(gate => gate.status === "passed"));
 });
 
 test("candidate evidence downloads and detail selectors are confined and allowlisted", async (t) => {
