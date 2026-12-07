@@ -79,6 +79,24 @@ readiness report for current execution status. Install the optional SDK with `pi
 
 ### Live execution dashboard
 
+The dashboard uses React and TypeScript. Its source is in
+[web/client](src/network_simulation/web/client); the Python package serves the
+production bundle in [public/assets](src/network_simulation/web/public/assets),
+including bundled dependency licenses. Monitor views separate targets and
+prompt variants instead of pooling them.
+
+For dashboard development, use Node.js 22.18 or newer:
+
+```powershell
+npm ci
+npm run build
+npm test
+npm run test:monitor
+```
+
+Rebuild and include the packaged assets whenever frontend source changes.
+The build performs TypeScript checking before bundling.
+
 The packaged **Network IaC Study Monitor** combines monitoring and static-study
 execution controls. It runs from the normal CLI or the project canvas in VS Code:
 

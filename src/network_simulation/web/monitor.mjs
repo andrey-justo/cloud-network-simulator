@@ -457,8 +457,8 @@ export async function createMonitor(workspace, { run, controller = null, onError
   const results = path.join(workspace, "results");
   const assets = new Map(await Promise.all([
     ["/", "index.html", "text/html; charset=utf-8"],
-    ["/app.js", "app.js", "text/javascript; charset=utf-8"],
-    ["/comparison.mjs", "comparison.mjs", "text/javascript; charset=utf-8"],
+    ["/app.js", "assets/app.js", "text/javascript; charset=utf-8"],
+    ["/THIRD_PARTY_LICENSES.txt", "assets/THIRD_PARTY_LICENSES.txt", "text/plain; charset=utf-8"],
     ["/styles.css", "styles.css", "text/css; charset=utf-8"],
   ].map(async ([route, filename, type]) => [route, { type, body: await readFile(new URL(`./public/${filename}`, import.meta.url)) }])));
   let selected = run === undefined ? (await listRuns(results))[0]?.run : relativeId(run);

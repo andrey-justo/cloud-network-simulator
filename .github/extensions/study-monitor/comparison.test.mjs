@@ -1,102 +1,77 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {poolConditions,rankConditions} from "../../../src/network_simulation/web/public/comparison.mjs";
+import { poolConditions, rankConditions } from "../../../src/network_simulation/web/client/comparison.ts";
 
-function value(evaluated, accepted, overrides={}) {
+function value(evaluated, passed, overrides = {}) {
   return {
-    evaluated,accepted,compilationPassed:evaluated,compilationUnknown:0,
-    structuralAccepted:accepted,structuralUnknown:0,visiblePassed:evaluated,
-    generationFailures:0,operationalErrors:0,meanAttempts:1,meanElapsedSeconds:10,
+    evaluated, accepted: 0, acceptanceUnknown: evaluated,
+    compilationPassed: passed, compilationUnknown: 0, visiblePassed: passed,
+    generationFailures: 0, operationalErrors: 0, meanAttempts: 1, meanElapsedSeconds: 10,
     ...overrides,
   };
 }
-function group(evaluated, accepted, overrides={}) {
-  return {completed:evaluated,total:evaluated,conditions:Object.fromEntries(
-    ["one_shot","tool_feedback"].map(arm=>[arm,value(evaluated,accepted,overrides)]),
-  )};
+function group(evaluated, passed, overrides = {}) {
+  return { completed: evaluated, total: evaluated, conditions: {
+    one_shot: value(evaluated, passed, overrides),
+    tool_feedback: value(evaluated, passed, overrides),
+  }};
 }
 
-test("pools counts and denominators, weighting means rather than averaging model percentages", () => {
-  const pooled = poolConditions([group(100,10),group(1,1,{meanAttempts:5,meanElapsedSeconds:110})]);
-  assert.equal(pooled.completed,101);
-  assert.equal(pooled.conditions.one_shot.accepted,11);
-  assert.equal(pooled.conditions.one_shot.evaluated,101);
-  assert.equal(pooled.conditions.one_shot.meanAttempts,105/101);
-  assert.equal(pooled.conditions.one_shot.meanElapsedSeconds,1110/101);
+test("pools two conditions with weighted means instead of averaged percentages", () => {
+  const pooled = poolConditions([group(100, 10), group(1, 1, {meanAttempts: 5, meanElapsedSeconds: 110})]);
+  assert.deepEqual(Object.keys(pooled.conditions), ["one_shot", "tool_feedback"]);
+  assert.equal(pooled.completed, 101);
+  assert.equal(pooled.conditions.one_shot.compilationPassed, 11);
+  assert.equal(pooled.conditions.one_shot.meanAttempts, 105 / 101);
+  assert.equal(pooled.conditions.one_shot.meanElapsedSeconds, 1110 / 101);
 });
-
-test("empty selections and incomplete evidence do not fabricate a winner", () => {
+test("empty selections and unknown compiler evidence cannot fabricate a winner", () => {
   const empty = poolConditions([]);
-  assert.equal(empty.completed,0);
-  assert.equal(empty.conditions.one_shot.meanElapsedSeconds,null);
-  assert.equal(rankConditions(empty.conditions,"accepted").best.length,0);
-  const groups = [group(5,4)];
-  groups[0].conditions.one_shot.compilationUnknown=1;
-  assert.match(rankConditions(poolConditions(groups).conditions,"compilationPassed").reason,/Unknown/);
-  groups[0].conditions.one_shot.structuralUnknown=1;
-  assert.match(rankConditions(poolConditions(groups).conditions,"structuralAccepted").reason,/Unknown/);
+  assert.equal(empty.conditions.one_shot.meanElapsedSeconds, null);
+  assert.deepEqual(rankConditions(empty.conditions, "compilationPassed").best, []);
+  const pooled = poolConditions([group(5, 4, {compilationUnknown: 1})]);
+  assert.match(rankConditions(pooled.conditions, "compilationPassed").reason, /Unknown/);
 });
-
-test("pending human assessments cannot become zero percent winners",()=>{
-  const pooled=poolConditions([group(5,0,{acceptanceUnknown:5,structuralUnknown:5})]);
-  assert.equal(pooled.conditions.one_shot.acceptanceUnknown,5);
-  assert.equal(rankConditions(pooled.conditions,"accepted").best.length,0);
-  assert.match(rankConditions(pooled.conditions,"accepted").reason,/Unknown/);
-  assert.equal(rankConditions(pooled.conditions,"compilationPassed").entries.one_shot.kind,"tie");
+test("unassessed requirements cannot become a selectable scoring metric", () => {
+  const pooled = poolConditions([group(5, 4)]);
+  assert.equal(pooled.conditions.one_shot.acceptanceUnknown, 5);
+  assert.throws(() => rankConditions(pooled.conditions, "accepted"), RangeError);
+  assert.throws(() => rankConditions(pooled.conditions, "structuralAccepted"), RangeError);
 });
-
-test("higher pass rates are best and exact ratio ties are explicit", () => {
-  const conditions = {one_shot:value(3,1),tool_feedback:value(6,4)};
-  const ranks = rankConditions(conditions,"accepted");
-  assert.deepEqual(ranks.best,["tool_feedback"]);
-  assert.deepEqual(ranks.worst,["one_shot"]);
-  assert.equal(ranks.entries.tool_feedback.arrow,"\u2191");
-  assert.equal(ranks.entries.one_shot.kind,"worst");
+test("higher compiler pass rates rank best without an intermediate condition", () => {
+  const ranks = rankConditions({one_shot: value(3, 1), tool_feedback: value(6, 4)}, "compilationPassed");
+  assert.deepEqual(ranks.best, ["tool_feedback"]);
+  assert.deepEqual(ranks.worst, ["one_shot"]);
+  assert.equal(ranks.entries.tool_feedback.arrow, "\u2191");
+  assert.equal(ranks.entries.one_shot.kind, "worst");
 });
-
-test("all ties are neutral, including all-zero failures", () => {
-  const conditions = {one_shot:value(4,2),tool_feedback:value(8,4)};
-  for (const metric of ["accepted","generationFailures","operationalErrors"]) {
-    const ranks = rankConditions(conditions,metric);
-    assert.ok(Object.values(ranks.entries).every(entry=>entry.kind==="tie" && entry.arrow==="="));
+test("exact ties and all-zero failures remain neutral", () => {
+  const conditions = {one_shot: value(4, 2), tool_feedback: value(6, 3)};
+  for (const metric of ["compilationPassed", "generationFailures", "operationalErrors"]) {
+    assert.ok(Object.values(rankConditions(conditions, metric).entries).every(entry => entry.kind === "tie" && entry.arrow === "="));
   }
 });
-
-test("two equal leaders are both labeled best without a tie breaker", () => {
-  const conditions = {one_shot:value(5,4),tool_feedback:value(5,4)};
-  const ranks = rankConditions(conditions,"accepted");
-  assert.ok(Object.values(ranks.entries).every(entry=>entry.kind==="tie"));
+test("lower operational error rates rank best with down arrows", () => {
+  const ranks = rankConditions({
+    one_shot: value(10, 5, {operationalErrors: 1}),
+    tool_feedback: value(10, 5, {operationalErrors: 2}),
+  }, "operationalErrors");
+  assert.equal(ranks.entries.one_shot.kind, "best");
+  assert.equal(ranks.entries.one_shot.arrow, "\u2193");
+  assert.equal(ranks.entries.tool_feedback.arrow, "\u2191");
 });
-
-test("lower failure rates use green/down for best and red/up for worst", () => {
-  const conditions = {
-    one_shot:value(10,5,{operationalErrors:0}),
-    tool_feedback:value(10,5,{operationalErrors:2}),
-  };
-  const ranks = rankConditions(conditions,"operationalErrors");
-  assert.equal(ranks.entries.one_shot.kind,"best");
-  assert.equal(ranks.entries.one_shot.arrow,"\u2193");
-  assert.equal(ranks.entries.tool_feedback.kind,"worst");
-  assert.equal(ranks.entries.tool_feedback.arrow,"\u2191");
+test("rounded display percentages do not manufacture ties", () => {
+  const ranks = rankConditions({one_shot: value(3000, 1), tool_feedback: value(4000, 1)}, "compilationPassed");
+  assert.equal(ranks.entries.one_shot.kind, "best");
+  assert.equal(ranks.entries.tool_feedback.kind, "worst");
 });
-
-test("ties are not manufactured by rounded display percentages", () => {
-  const conditions = {one_shot:value(3000,1),tool_feedback:value(4000,1)};
-  const ranks = rankConditions(conditions,"accepted");
-  assert.equal(ranks.entries.one_shot.kind,"best");
-  assert.equal(ranks.entries.tool_feedback.kind,"worst");
-});
-
 test("exact cross products preserve ranks beyond floating-point precision", () => {
   const n = Number.MAX_SAFE_INTEGER;
-  const conditions = {one_shot:value(n,n-1),tool_feedback:value(n-2,n-3)};
-  const ranks = rankConditions(conditions,"accepted");
-  assert.deepEqual(ranks.best,["one_shot"]);
-  assert.deepEqual(ranks.worst,["tool_feedback"]);
+  const ranks = rankConditions({one_shot: value(n, n - 1), tool_feedback: value(n - 1, n - 2)}, "compilationPassed");
+  assert.deepEqual(ranks.best, ["one_shot"]);
+  assert.deepEqual(ranks.worst, ["tool_feedback"]);
 });
-
-test("unknown means remain unknown and invalid count inputs fail explicitly", () => {
-  assert.equal(poolConditions([group(2,1,{meanElapsedSeconds:null})]).conditions.one_shot.meanElapsedSeconds,null);
-  assert.throws(()=>poolConditions([group(2,1,{accepted:-1})]),RangeError);
-  assert.throws(()=>rankConditions(poolConditions([group(2,1)]).conditions,"invalid"),RangeError);
+test("unknown means and invalid count inputs remain explicit", () => {
+  assert.equal(poolConditions([group(2, 1, {meanElapsedSeconds: null})]).conditions.one_shot.meanElapsedSeconds, null);
+  assert.throws(() => poolConditions([group(2, 1, {compilationPassed: -1})]), RangeError);
 });

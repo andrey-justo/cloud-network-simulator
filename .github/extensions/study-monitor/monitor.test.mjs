@@ -417,8 +417,8 @@ test("HTTP serves the UI and metrics and enforces read-only, origin, size and pa
   assert.equal((await fetch(`${monitor.url}/app.js`)).status, 200);
   const bundle = await fetch(`${monitor.url}/app.js`);
   assert.match(bundle.headers.get("content-type"), /javascript/);
-  assert.ok((await bundle.text()).length > 10000, "Serve the packaged application, not a development loader.");
-  assert.equal((await fetch(`${monitor.url}/comparison.mjs`)).status, 200);
+  assert.ok((await bundle.text()).length > 10000, "Serve the bundled React application, not a development loader.");
+  assert.match(await (await fetch(`${monitor.url}/THIRD_PARTY_LICENSES.txt`)).text(), /MIT License/);
   const progress = await (await fetch(`${monitor.url}/api/state`)).json();
   assert.equal(progress.completed, 1);
   const invalidHostStatus = await new Promise((resolve, reject) => {

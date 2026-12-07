@@ -92,6 +92,9 @@ a[aria-disabled="true"] { color: #61748a; pointer-events: none; text-decoration:
 .parameter-grid label { display: grid; gap: 8px; min-width: 0; }
 .parameter-grid input { width: 100%; min-width: 0; padding: 11px; border: 1px solid #d4dde5; border-radius: 8px; color: inherit; font: inherit; background: white; }
 #run-form > .toggle { display: flex; margin: 20px 0; }
+.runner-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.runner-fields > .toggle { margin: 20px 0; }
+.implementation-matrix { max-width: none; color: inherit; margin: 14px 0; }
 #job-status { overflow-wrap: anywhere; }
 .explain-button { margin-top: 8px; white-space: nowrap; }
 .gate-line { padding: 12px 0; border-bottom: 1px solid #d4dde5; }

@@ -33,7 +33,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-network_simulation = ["prompts/*.md", "web/*.mjs", "web/public/*.html", "web/public/*.css", "web/public/*.js", "web/public/*.mjs"]
+network_simulation = ["prompts/*.md", "web/*.mjs", "web/public/*.html", "web/public/*.css", "web/public/assets/*.js", "web/public/assets/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
