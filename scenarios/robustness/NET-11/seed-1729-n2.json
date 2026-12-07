@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "protocol": "seeded-requirement-presentation-v1",
+  "scenario_id": "NET-11",
+  "seed": 1729,
+  "count": 2,
+  "specification_sha256": "20c2403fdab8435cf247391915d1947ae89aac08816caa047871e4d08b20cd42",
+  "original_requirements_sha256": "a8872308fca1c0191e4bc5af80e05b56fc37bc62ce99e1099a4b1c445f7f65e8",
+  "variants": [
+    {
+      "variant_id": "random-001",
+      "requirements": "Isolated private network\n\nProvide private addressing for a workload without direct Internet exposure.\n\nRequired connectivity:\n* Unsolicited Internet access to workloads is blocked.\n* Workloads in the same subnet can communicate privately.\n\nSecurity requirements:\n* Do not assign public addresses to workloads.\n\nRequirements:\n* Subnet addresses are contained within the network address space.\n* Workloads have private IPv4 addresses in a nonoverlapping address space.\n",
+      "requirements_sha256": "0f073b7d3614a813d6af3725a10480b8529a560bd066e6ef2c0b02d3fc124bc4"
+    },
+    {
+      "variant_id": "random-002",
+      "requirements": "Isolated private network\nProvide private addressing for a workload without direct Internet exposure.\nSecurity requirements:\n- Do not assign public addresses to workloads.\nRequirements:\n- Workloads have private IPv4 addresses in a nonoverlapping address space.\n- Subnet addresses are contained within the network address space.\nRequired connectivity:\n- Unsolicited Internet access to workloads is blocked.\n- Workloads in the same subnet can communicate privately.\n",
+      "requirements_sha256": "384fb41e903625304bfbb15a16240c5a5d399cf026b24669834f249bf496bdd2"
+    }
+  ]
+}

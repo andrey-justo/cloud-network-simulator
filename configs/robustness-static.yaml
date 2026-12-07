@@ -1,0 +1,26 @@
+poc:
+  name: Seeded prompt-presentation robustness pilot
+experiment:
+  phase: main
+  scenarios: [NET-11, NET-12]
+  output_directory: results/robustness-static
+study:
+  assessment_mode: human_review
+  repetitions: 1
+  max_iterations: 5
+  random_seed: 1729
+  robustness_variants: 2
+  models: [gpt-6.1-sol]
+  targets: [azure-bicep, azure-terraform]
+  bootstrap_samples: 2000
+llm:
+  provider: copilot
+  model: gpt-6.1-sol
+  max_tokens: 12000
+validation:
+  bicep_syntax: true
+  validate_terraform_syntax: true
+  checkov: false
+  opa: false
+cloud:
+  enabled: false

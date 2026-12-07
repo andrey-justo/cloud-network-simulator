@@ -25,6 +25,26 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 
 ## Controlled research study
 
+### Seeded prompt robustness
+
+[robustness-static.yaml](configs/robustness-static.yaml) selects presentation
+perturbations that retain the original requirement wording and values.
+`study.robustness_variants: 0` preserves ordinary execution. A positive value
+requires a matching, hash-bound bundle under
+[scenarios/robustness](scenarios/robustness); missing or stale bundles block
+execution before generation.
+
+```powershell
+# Preview bundle creation without model calls.
+.\.venv\Scripts\python.exe -m network_simulation.robustness --config configs\robustness-static.yaml
+# Explicitly write the deterministic bundles.
+.\.venv\Scripts\python.exe -m network_simulation.robustness --config configs\robustness-static.yaml --write
+```
+
+Each variant keeps the shared-initial workflow pairing and its own checkpoint
+identity. Reports stratify by variant; presentation variants are not independent
+scenario repetitions. Bundle preparation does not authorize paid execution.
+
 The controlled protocol is now separate from the historical B1/T1 workflow.
 It provides two common-candidate workflows: one-shot generation and bounded
 tool-feedback refinement. Bicep compilation and Terraform provider-schema
