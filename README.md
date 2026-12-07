@@ -25,6 +25,21 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 
 ## Controlled research study
 
+### Saved-output intent assessment
+
+The [intent evaluation guide](experiments/intent-policies/README.md) and
+[repository skill](.github/skills/iac-intent-eval/SKILL.md) describe separate
+AWS/Terraform endpoints: offline source-level OPA assessment and evaluation of
+supplied genuine plans with matching provenance.
+
+The optional `intent` extra installs the pinned source parser. Source mode
+does not invoke Terraform or cloud APIs; unsupported expressions remain unknown.
+Scenario policies are partial drafts requiring independent approval or explicit
+preliminary-execution authorization. These observations do not certify complete
+requirements or deployed networks. Source and plan results must not be pooled.
+Generated experiment outputs remain local, outside the feature PR stack, for a
+later research-data release.
+
 ### Exploratory saved-output LLM judging
 
 [llm_judgment.py](src/network_simulation/llm_judgment.py) prepares source-bound
