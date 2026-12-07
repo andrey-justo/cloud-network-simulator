@@ -14,7 +14,7 @@ import yaml
 from network_simulation.configuration import LLMConfig, POCConfig
 from network_simulation.configuration.study import StudyConfig
 from network_simulation.configuration.validation import ValidationConfig
-from network_simulation.study import ControlledStudyRunner
+from network_simulation.study import ARMS, ControlledStudyRunner
 from network_simulation.study_state import execution_lock, read_checkpoint
 
 
@@ -80,6 +80,18 @@ def options(workspace: Path) -> dict[str, Any]:
     return {"configs": configs, "warnings": warnings}
 
 
+def model_options(workspace: Path, request: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(request, dict) or set(request) - {"operation", "config", "source_run", "login"}:
+        raise ValueError("Model discovery accepts only the configuration/source, operation and login option.")
+    runner, _, _ = prepare(workspace, request)
+    if runner.config.llm.provider != "copilot":
+        raise ValueError("Authenticated model discovery requires a GitHub Copilot configuration.")
+    models = runner.config.llm.discover_models(allow_login=request.get("login", False))
+    if not models:
+        raise ValueError("Copilot reports no enabled models for this account.")
+    return {"models": models, "provider": "copilot", "generation_requests": 0}
+
+
 def prepare(workspace: Path, request: dict[str, Any]) -> tuple[ControlledStudyRunner, list[str], Path | None]:
     allowed = {"operation", "config", "source_run", "models", "scenarios",
                "repetitions", "max_iterations", "random_seed", "max_tokens", "login", "targets"}
@@ -122,8 +134,8 @@ def prepare(workspace: Path, request: dict[str, Any]) -> tuple[ControlledStudyRu
                     raise ValueError(f"{name} must be an integer.")
                 setattr(config.study, name, request[name])
         if "models" in request:
-            if not isinstance(request["models"], list):
-                raise ValueError("models must be an array.")
+            if not isinstance(request["models"], list) or not request["models"]:
+                raise ValueError("models must be a nonempty array.")
             config.study.models = request["models"]
         if "targets" in request:
             config.study.targets = request["targets"]
@@ -158,13 +170,15 @@ def preview(workspace: Path, request: dict[str, Any]) -> dict[str, Any]:
     return {
         "digest": digest, "completed": completed, "total": len(plan["schedule"]),
         "targets":runner.config.study.targets,"skipped_variants":plan["skipped_variants"],
+        "scenario_count": len(plan["scenarios"]),
+        "implementation_count": len(plan["scenario_target_matrix"]),
+        "scenario_target_matrix": plan["scenario_target_matrix"],
         "execution_blockers":plan["execution_blockers"],
         "assessment_mode":runner.config.study.assessment_mode,
         "primary_outcome":plan["primary_outcome"],
-        "workflows": remaining * 3,
-        "maximum_new_generation_requests": remaining * (1 + 2 * (runner.config.study.max_iterations - 1)),
-        "note": "No deployment. "
-        + ("Human-written requirements remain unassessed pending independent review; compilation/policy passes are not quality verdicts. " if runner.config.study.assessment_mode == "human_review" else "")
+        "workflows": remaining * len(ARMS),
+        "maximum_new_generation_requests": remaining * runner.config.study.max_iterations,
+        "note": "No deployment. Human-written requirements remain unassessed pending independent review; compilation passes are not quality verdicts. "
         + "Resume can add requests for archived incomplete trials; backend inference retries remain unknown.",
     }
 
@@ -176,18 +190,15 @@ def emit(value: dict[str, Any]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("command", choices=("options", "settings", "plan", "run", "explain"))
+    parser.add_argument("command", choices=("options", "settings", "models", "plan", "run"))
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     try:
         request = json.load(sys.stdin)
-        if args.command == "explain":
-            from network_simulation.study_explanation import explain_checks
-            if not isinstance(request, dict) or set(request) != {"evaluation", "contract", "template", "evaluator_sha256"}:
-                raise ValueError("Invalid explanation evidence.")
-            emit(explain_checks(request))
-        elif args.command == "options":
+        if args.command == "options":
             emit(options(workspace))
+        elif args.command == "models":
+            emit(model_options(workspace, request))
         elif args.command == "settings":
             if not isinstance(request, dict) or set(request) != {"source_run"}:
                 raise ValueError("Expected source_run only.")
@@ -213,7 +224,7 @@ def main() -> int:
                   "message": "; ".join(result.get("preflight_errors", [])) or result.get("error") or result["status"],
                   "run": Path(result["output_directory"]).relative_to(workspace / "results").as_posix()})
             return 0 if result["status"] == "completed" else 2
-    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, yaml.YAMLError) as error:
         emit({"error": str(error)})
         return 2
     return 0

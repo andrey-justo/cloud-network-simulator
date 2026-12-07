@@ -26,11 +26,12 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 ## Controlled research study
 
 The controlled protocol is now separate from the historical B1/T1 workflow.
-It provides common-candidate one-shot, blind-refinement, and tool-feedback arms;
-seeded repeated trials; finite structural contracts for all ten scenarios; and
-opt-in Azure deployment/runtime evaluation. See the
-[study protocol](docs/STUDY_PROTOCOL.md) for hypotheses, limits, fixture
-configuration, safety gates, and cost-accounting definitions.
+It provides two common-candidate workflows: one-shot generation and bounded
+tool-feedback refinement. Bicep compilation and Terraform provider-schema
+validation are native gates, without a custom scenario acceptance validator.
+Code-only prompts and conservative response extraction preserve raw responses
+and extracted-source provenance. Model selection and target eligibility are
+explicit; missing or unsupported targets are never silently substituted.
 
 ```powershell
 .\.venv\Scripts\python.exe -m network_simulation.main --validate-catalog
@@ -38,9 +39,10 @@ configuration, safety gates, and cost-accounting definitions.
 ```
 
 These commands make no paid requests or deployments. Execution requires
-`--execute`; Azure additionally requires `cloud.enabled` and `--allow-azure`.
-Cloud integration is covered by local mocked tests, not a live deployment
-verification. A static pass is not runtime acceptance or PCI-DSS compliance.
+`--execute`. Cloud deployment/runtime evaluation has been removed;
+`cloud.enabled` must be false. Requirement acceptance remains unassessed
+pending independent review. A native pass is not network correctness,
+runtime acceptance, or PCI-DSS compliance.
 
 Prepared [static smoke](configs/smoke-static.yaml) and
 [static pilot](configs/pilot-static.yaml) configurations select `gpt-5.3-codex`
@@ -51,7 +53,7 @@ are reused. For browser sign-in without generation, run
 `python -m network_simulation.copilot_client --login`. Interactive study runs
 offer sign-in when needed; scripts can opt in with `--execute --login`.
 The pilot has five exploratory repetitions over all ten scenarios, capped at
-900 SDK generation requests (backend retries may add inference calls). See the
+500 SDK generation requests (backend retries may add inference calls). See the
 readiness report for current execution status. Install the optional SDK with `pip install -e '.[dev,copilot]'` and follow the
 [readiness checklist](GOING_LIVE_CHECKLIST.md) before authorizing any paid call.
 
@@ -102,8 +104,9 @@ The original NET-01–10 specifications and retained results are unchanged.
 The [planning profile](configs/multicloud-static.yaml) selects **NET-11 through
 NET-30**, all defined as YAML in [scenarios/specs](scenarios/specs).
 The specifications describe objectives, acceptance criteria, connectivity and
-security requirements, not infrastructure resource graphs. `supported_targets`
-declares the applicable cloud/IaC combinations. This yields 56 planned variants:
+security requirements, not infrastructure resource graphs. Portable scenarios
+reuse unchanged requirements across selected targets; only provider-specific
+scenarios declare `supported_targets`. This yields 56 planned variants:
 
 - `azure-bicep`: 19 variants.
 - `azure-terraform`: 19 variants.
@@ -122,7 +125,7 @@ combination and its reason rather than treating unlike services as equivalent.
 
 The last command opens the UI without starting generation. Select cloud/IaC
 targets in **Run / rerun** for a no-call preview. The two-model, one-repetition
-profile plans 112 paired trials, 336 workflows and at most 1,008 generation requests.
+profile plans 112 paired trials, 224 workflows and at most 560 generation requests.
 Automated acceptance studies remain blocked until independent requirements-based
 acceptance is implemented. The removed exact-resource grader is not a valid
 substitute. Explicit `study.assessment_mode: human_review` permits static generation
@@ -131,7 +134,7 @@ or accepted. This also bypasses the old resource-shape oracle for NET-01--NET-10
 
 The [human-requirements profile](configs/human-requirements-static.yaml) selects all
 30 specifications: 66 supported cloud/IaC variants, two models, one repetition,
-132 paired trials, 396 workflows and at most 1,188 saved generation requests:
+132 paired trials, 264 workflows and at most 660 saved generation requests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m network_simulation.main --config configs\human-requirements-static.yaml --execute --login

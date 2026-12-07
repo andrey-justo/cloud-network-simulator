@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -42,13 +43,51 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _clean_bicep_response(response: str) -> str:
-    lines = response.strip().splitlines()
-    if lines and lines[0].strip().startswith("```"):
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-    return "\n".join(lines).strip() + "\n"
+RESPONSE_EXTRACTION_POLICY = "conservative-code-extraction-v1"
+
+
+def _extract_iac_response(response: str, language: str) -> tuple[str, str]:
+    if language not in {"bicep", "terraform"}:
+        raise ValueError(f"Unsupported IaC response language: {language}.")
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError("Model returned empty/non-text output.")
+
+    markers = list(re.finditer(r"(?m)^[ \t]*(`{3,}|~{3,})([^\r\n]*)\r?$", response))
+    mode = "plain"
+    code = response
+    if markers:
+        if len(markers) != 2:
+            raise ValueError("Expected exactly one complete fenced IaC code block.")
+        opening, closing = markers
+        if closing.group(1) != opening.group(1) or closing.group(2).strip():
+            raise ValueError("Mismatched or incomplete IaC code fences.")
+        label = opening.group(2).strip().lower()
+        allowed = {"", "bicep"} if language == "bicep" else {"", "terraform", "hcl", "tf"}
+        if label not in allowed:
+            raise ValueError(f"Code fence language {label!r} does not match {language}.")
+        code = response[opening.end():closing.start()].lstrip("\r\n")
+        mode = "fenced"
+
+    # Recognize a code opening, not its syntax or scenario correctness.
+    beginning = code.lstrip()
+    while beginning.startswith(("//", "#", "/*")):
+        if beginning.startswith("/*"):
+            end = beginning.find("*/", 2)
+            if end == -1:
+                raise ValueError("Response contains an unterminated leading comment.")
+            beginning = beginning[end + 2:].lstrip()
+        else:
+            _, _, beginning = beginning.partition("\n")
+            beginning = beginning.lstrip()
+    pattern = (
+        r'^[A-Za-z_][\w-]*(?:[ \t]+"[^"\r\n]*")*[ \t\r\n]*(?:\{|=)'
+        if language == "terraform" else
+        r"^(?:targetScope\s*=|@[\w.]+\s*\(|(?:param|var|resource|module|output|"
+        r"type|metadata|func|import|extension|using|assert)\s+)"
+    )
+    if not re.match(pattern, beginning):
+        raise ValueError("Response does not begin with recognizable IaC code; commentary-only or mixed unfenced output is not accepted.")
+    return code, mode
 
 
 class LiveExperimentRunner:
@@ -334,13 +373,17 @@ class LiveExperimentRunner:
                     + spec_text
                     + "\n\nCurrent Bicep template:\n"
                     + previous_template
-                    + "\nRevise it and return only the complete Bicep template."
+                    + "\nRevise it and return only complete Bicep source code. Any explanation must be a valid Bicep comment. Do not include Markdown fences, standalone prose, plans, or tool-use announcements."
                 )
             (iteration_directory / "prompt.md").write_text(prompt + "\n", encoding="utf-8")
             iteration_started = time.perf_counter()
+            extraction = {"policy": RESPONSE_EXTRACTION_POLICY, "status": "rejected"}
             try:
                 response = self.llm_client(prompt)
-                template = _clean_bicep_response(response)
+                if isinstance(response, str):
+                    (iteration_directory / "response.txt").write_text(response, encoding="utf-8")
+                template, mode = _extract_iac_response(response, "bicep")
+                extraction.update(status="extracted", mode=mode)
             except Exception as error:
                 error_message = str(error).replace(
                     self.config.llm.azure_api_key or "\0", "[REDACTED]"
@@ -348,6 +391,7 @@ class LiveExperimentRunner:
                 result = {
                     "iteration": iteration_number,
                     "status": "generation_failed",
+                    "response_extraction": extraction,
                     "error": error_message,
                     "elapsed_seconds": time.perf_counter() - iteration_started,
                 }
@@ -355,14 +399,11 @@ class LiveExperimentRunner:
                 iterations.append(result)
                 break
 
-            (iteration_directory / "response.txt").write_text(
-                response,
-                encoding="utf-8",
-            )
             template_path = iteration_directory / "template.bicep"
             template_path.write_text(template, encoding="utf-8")
             generation = {
                 "status": "generated",
+                "response_extraction": extraction,
                 "provider": self.config.llm.provider,
                 "model": self.config.llm.model_name,
                 "condition": condition,

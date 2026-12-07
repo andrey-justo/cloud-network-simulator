@@ -4,4 +4,5 @@ Generate a Bicep template for the supplied scenario that is:
 2. Designed according to least-privilege principles.
 3. Consistent with the stated architectural requirements.
 4. Ready for automated Checkov and OPA validation.
-Return only the Bicep template.
+Return only complete Bicep source code. Any explanation must be a valid Bicep comment.
+Do not include Markdown fences, standalone prose, plans, or tool-use announcements.

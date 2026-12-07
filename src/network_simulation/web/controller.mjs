@@ -58,7 +58,7 @@ export function createController(workspace, python, {defaultConfig, parameters, 
       return {enabled:true, ...options, parameters, defaultConfig:defaultConfig ?? options.configs.find(c => c.config.endsWith("smoke-static.yaml"))?.config ?? options.configs[0]?.config, job};
     },
     settings: input => invoke("settings", input),
-    explain: input => invoke("explain", input),
+    models: input => invoke("models", input),
     async plan(input) {
       const preview = await invoke("plan", input);
       for (const [id, plan] of plans) if (Date.now() - plan.created > 900000) plans.delete(id);

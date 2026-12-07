@@ -9,8 +9,7 @@ from .experiment import ExperimentConfig
 from .llm import LLMConfig
 from .prompts import PromptConfig
 from .validation import ValidationConfig
-from .study import StudyConfig
-from network_simulation.study_cloud import CloudStudyConfig
+from .study import CloudStudyConfig, StudyConfig
 
 
 def _matches_type(value: Any, expected: Any) -> bool:
@@ -141,11 +140,6 @@ class POCConfig:
         _apply_section(config.study, raw.get("study", {}), {})
         config.study.validate()
         _apply_section(config.cloud, raw.get("cloud", {}), {})
-        for name in ("parameters_file", "runtime_bindings_file"):
-            value = getattr(config.cloud, name)
-            if value is not None:
-                path = Path(value)
-                if not path.is_absolute():
-                    path = Path(filepath).resolve().parent / path
-                setattr(config.cloud, name, str(path.resolve()))
+        if config.cloud.enabled:
+            raise ValueError("Cloud deployment evaluation has been removed; cloud.enabled must be false.")
         return config

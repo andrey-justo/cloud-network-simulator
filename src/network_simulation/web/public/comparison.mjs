@@ -1,4 +1,4 @@
-export const CONDITION_LABELS = {one_shot:"One-shot",blind_refinement:"Blind refinement",tool_feedback:"Tool feedback"};
+export const CONDITION_LABELS = {one_shot:"One-shot",tool_feedback:"Tool feedback"};
 export const COMPARISON_METRICS = {
   accepted: {label:"Acceptance",description:"All required acceptance gates passed. Human-review runs remain unassessed.",unknown:"acceptanceUnknown"},
   compilationPassed: {label:"Compilation / validation passed",description:"Final Bicep compiled to ARM or Terraform passed schema validation for the selected target.",unknown:"compilationUnknown"},

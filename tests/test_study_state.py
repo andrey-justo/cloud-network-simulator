@@ -65,7 +65,22 @@ def checkpoint_manifest(directory):
     return {
         "schema_version": 1, "mode": "controlled_study", "status": "started",
         "output_directory": str(directory), "schedule": [], "trials": [],
+        "study": {"assessment_mode": "human_review"},
+        "workflow_protocol": "compilation-paired-two-arm-v1",
+        "conditions": ["one_shot", "tool_feedback"],
     }
+
+
+@pytest.mark.parametrize("change", ["missing_protocol", "old_conditions"])
+def test_checkpoint_rejects_obsolete_protocol_even_before_trials_complete(tmp_path, change):
+    manifest = checkpoint_manifest(tmp_path)
+    if change == "missing_protocol":
+        del manifest["workflow_protocol"]
+    else:
+        manifest["conditions"] = ["one_shot", "blind_refinement", "tool_feedback"]
+    save_checkpoint(tmp_path, manifest, [])
+    with pytest.raises(ValueError, match="two-workflow"):
+        read_checkpoint(tmp_path)
 
 
 def test_persistent_windows_locks_commit_recovery_without_losing_state(tmp_path, monkeypatch, caplog):

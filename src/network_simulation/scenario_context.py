@@ -62,6 +62,9 @@ def resolve_scenario_context(
         merged[name] = []
     for key in chain:
         spec = specs[key]
+        for name in ("family", "scope", "supported_targets"):
+            if name in spec:
+                merged[name] = spec[name]
         for name in ("name", "objective"):
             if spec.get(name):
                 merged[name] = spec[name]

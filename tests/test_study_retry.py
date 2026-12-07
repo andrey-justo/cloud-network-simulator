@@ -20,7 +20,7 @@ def failed_study(tmp_path):
                 self.last_usage = None
                 raise RuntimeError("Mock service outage")
             self.last_usage = {"input_tokens": 10, "output_tokens": 5}
-            return "// mocked generation"
+            return "param fixture string = 'mocked generation'\n"
 
     client = Client()
     runner, _ = make_runner(tmp_path, pass_visible=True, repetitions=2, client=client)
@@ -36,7 +36,7 @@ def test_preview_never_calls_model_or_changes_saved_results(tmp_path):
     result = retry_trial(runner, directory, 1)
     assert result["paid_execution"] is False
     assert result["preserved_other_trials"] == 1
-    assert result["maximum_new_generation_requests"] == 5
+    assert result["maximum_new_generation_requests"] == 3
     assert client.calls == 2
     assert (directory / "checkpoint.json").read_bytes() == checkpoint
     assert not (directory / "operational-retries").exists()
@@ -74,7 +74,7 @@ def test_retry_preserves_other_trials_original_artifacts_and_usage(tmp_path):
     unique = result["summary"]["usage"]["unique_execution"]
     assert unique["known_requests"] == 2 and unique["unknown_requests"] == 1
     assert unique["input_tokens"] == 20
-    assert result["maximum_generation_requests"] == before["maximum_generation_requests"] + 5
+    assert result["maximum_generation_requests"] == before["maximum_generation_requests"] + 3
     assert json.loads((directory / "summary.json").read_text()) == result["summary"]
 
 

@@ -17,13 +17,7 @@ llm:
   max_tokens: 8000
 validation:
   bicep_syntax: true
-  checkov: true
-  opa: true
+  checkov: false
+  opa: false
 cloud:
   enabled: false
-  subscription_id: ""
-  location: ""
-  resource_group_prefix: iac-study
-  parameters_file: null
-  runtime_bindings_file: null
-  cleanup: true

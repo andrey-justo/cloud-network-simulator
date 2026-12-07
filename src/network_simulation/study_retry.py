@@ -51,7 +51,7 @@ def retry_trial(
         checkpoint, plan = _validate(runner, directory, index)
         manifest = checkpoint["manifest"]
         job = manifest["schedule"][index - 1]
-        budget = 1 + 2 * (runner.config.study.max_iterations - 1)
+        budget = runner.config.study.max_iterations
         if not execute:
             return {
                 "paid_execution": False, "trial_index": index, "job": job,

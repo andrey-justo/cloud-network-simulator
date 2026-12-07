@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
@@ -12,10 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from network_simulation.scenario_targets import TARGETS
-from network_simulation.validation.terraform_source import (
-    parse_terraform,
-    terraform_resources,
-)
 from network_simulation.validation.environment import isolated_environment
 
 
@@ -71,11 +66,14 @@ class TerraformValidator:
     def provider_configuration(target: str) -> str:
         definition = TARGETS[target]
         provider = definition["provider"]
-        body = (
-            'features {}\n  subscription_id = "00000000-0000-0000-0000-000000000000"'
-            if provider == "azurerm"
-            else 'region = "us-east-1"'
-        )
+        bodies = {
+            "azurerm": 'features {}\n  subscription_id = "00000000-0000-0000-0000-000000000000"',
+            "aws": 'region = "us-east-1"',
+            "google": 'project = "iac-static-validation"\n  region = "us-central1"',
+        }
+        if provider not in bodies:
+            raise ValueError(f"Unsupported Terraform provider configuration: {provider}.")
+        body = bodies[provider]
         return f'terraform {{\n  required_providers {{\n    {provider} = {{ source = "hashicorp/{provider}", version = "{definition["version"]}" }}\n  }}\n}}\nprovider "{provider}" {{\n  {body}\n}}\n'
 
     def prepare(self, target: str) -> Path:
@@ -114,10 +112,6 @@ class TerraformValidator:
             errors.append(
                 "Terraform CLI is unavailable. Install on PATH or in .tools\\terraform before execution."
             )
-        if importlib.util.find_spec("hcl2") is None:
-            errors.append(
-                "Terraform HCL parser is unavailable. Restore the project dependencies."
-            )
         if not errors and initialize:
             for target in targets:
                 try:
@@ -132,31 +126,8 @@ class TerraformValidator:
         return errors
 
     def validate(self, source: Path, target: str) -> dict[str, Any]:
-        from lark.exceptions import LarkError
-
-        try:
-            document = parse_terraform(source.read_text(encoding="utf-8"))
-            if any(
-                document.get(key)
-                for key in ("terraform", "provider", "variable", "locals", "output")
-            ):
-                raise ValueError(
-                    "Return resource blocks only; the harness supplies pinned providers. Variables, locals and outputs are excluded from this literal/symbolic benchmark."
-                )
-            resources = terraform_resources(document)
-            if not resources or any(
-                not kind.startswith(TARGETS[target]["provider"] + "_")
-                for kind, _ in resources
-            ):
-                raise ValueError(
-                    "Use only resources from the selected official provider."
-                )
-        except (ValueError, TypeError, KeyError, LarkError) as error:
-            return {"status": "failed", "diagnostics": [str(error)]}
         directory = self.prepare(target)
-        (directory / "main.tf").write_text(
-            source.read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        shutil.copyfile(source, directory / "main.tf")
         result = self._command(directory, "validate", "-json", "-no-color")
         try:
             report = json.loads(result.stdout)
@@ -171,10 +142,6 @@ class TerraformValidator:
         if report["valid"] and result.returncode:
             raise RuntimeError(
                 "Terraform returned contradictory validity and exit status."
-            )
-        if report["valid"]:
-            (source.parent / "template.json").write_text(
-                json.dumps(document, indent=2) + "\n", encoding="utf-8"
             )
         for filename in ("providers.tf", ".terraform.lock.hcl"):
             shutil.copyfile(directory / filename, source.parent / filename)

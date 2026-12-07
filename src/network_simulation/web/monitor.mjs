@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-export const ARMS = ["one_shot", "blind_refinement", "tool_feedback"];
+export const ARMS = ["one_shot", "tool_feedback"];
 
 export class MonitorError extends Error {
   constructor(code, message, status = 422) {
@@ -20,7 +20,7 @@ const object = (value) => value !== null && typeof value === "object" && !Array.
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const number = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const text = (value) => typeof value === "string" && value.length > 0;
-const key = (job) => JSON.stringify([job.scenario_id, job.model, job.repetition,job.target ?? "azure-bicep"]);
+const key = (job) => JSON.stringify([job.scenario_id, job.model, job.repetition,job.target ?? "azure-bicep",job.variant_id ?? "original"]);
 
 async function jsonFile(filename) {
   let contents;
@@ -104,19 +104,25 @@ async function confined(root, filename) {
 export function validateManifest(manifest) {
   requireValue(object(manifest) && manifest.schema_version === 1
     && manifest.mode === "controlled_study", "Unsupported study manifest format/version.");
+  requireValue(manifest.workflow_protocol === "compilation-paired-two-arm-v1"
+    && Array.isArray(manifest.conditions) && manifest.conditions.length === ARMS.length
+    && manifest.conditions.every((arm, index) => arm === ARMS[index]),
+    "Only the two-workflow compilation-only protocol is supported.");
   requireValue(text(manifest.status) && text(manifest.output_directory)
     && Number.isFinite(Date.parse(manifest.created_at_utc)), "Missing run status, directory or creation time.");
   requireValue(Array.isArray(manifest.models) && manifest.models.length > 0
     && manifest.models.every(text) && new Set(manifest.models).size === manifest.models.length, "Invalid model list.");
   requireValue(Array.isArray(manifest.schedule) && manifest.schedule.length > 0
     && Array.isArray(manifest.trials), "Invalid schedule or completed trials.");
-  requireValue(object(manifest.cloud) && typeof manifest.cloud.enabled === "boolean", "Missing cloud execution scope.");
+  requireValue(object(manifest.cloud) && manifest.cloud.enabled === false, "Only static IaC harness studies are supported.");
+  requireValue(manifest.study?.assessment_mode === "human_review", "Custom-evaluator studies are no longer supported.");
   requireValue(text(manifest.provider), "Missing model provider.");
   const jobs = new Set();
   for (const job of manifest.schedule) {
     requireValue(object(job) && text(job.scenario_id) && manifest.models.includes(job.model)
       && count(job.repetition) && job.repetition > 0, "Invalid scheduled trial.");
-    requireValue(job.target === undefined || ["azure-bicep","azure-terraform","aws-terraform"].includes(job.target),"Unsupported study target.");
+    requireValue(job.target === undefined || ["azure-bicep","azure-terraform","aws-terraform","gcp-terraform"].includes(job.target),"Unsupported study target.");
+    requireValue(job.variant_id === undefined || (text(job.variant_id) && (job.variant_id === "original" || /^random-\d{3,}$/.test(job.variant_id))),"Invalid robustness variant.");
     requireValue(!jobs.has(key(job)), "Duplicate scheduled trial.");
     jobs.add(key(job));
   }
@@ -127,21 +133,14 @@ export function validateManifest(manifest) {
     requireValue(object(trial.conditions) && Object.keys(trial.conditions).length === ARMS.length, "Missing or unrecognized condition results.");
     for (const arm of ARMS) {
       const result = trial.conditions[arm];
-      const humanReview = manifest.study?.assessment_mode === "human_review";
       requireValue(object(result)
         && ["visible_checks_passed", "generation_failed", "operational_error"]
           .every((field) => typeof result[field] === "boolean")
-        && (humanReview
-          ? result.accepted === null && result.structural_accepted === null && result.requirement_assessment?.status === "awaiting_human_review"
-          : ["accepted","structural_accepted"].every(field => typeof result[field] === "boolean"))
+        && result.accepted === null && result.requirement_assessment?.status === "awaiting_human_review"
         && count(result.attempts) && result.attempts > 0 && number(result.elapsed_seconds)
         && (result.cost_usd === null || number(result.cost_usd))
-        && Array.isArray(result.candidates) && result.candidates.length > 0 && result.candidates.every(text)
-        && Array.isArray(result.structural_evaluations) && result.structural_evaluations.every((evaluation) =>
-          object(evaluation) && text(evaluation.status) && Array.isArray(evaluation.checks)
-          && evaluation.checks.every((check) => object(check) && text(check.id) && text(check.status)
-            && (check.reason === undefined || typeof check.reason === "string")))
-        && Array.isArray(result.new_security_check_failures), `Invalid ${arm} condition result.`);
+        && Array.isArray(result.candidates) && result.candidates.length > 0 && result.candidates.every(text),
+        `Invalid ${arm} condition result.`);
     }
   }
   return manifest;
@@ -161,8 +160,6 @@ function aggregate(rows) {
     evaluated: rows.length,
     accepted: rows.filter((row) => row.accepted).length,
     acceptanceUnknown: rows.filter(row => row.accepted === null).length,
-    structuralAccepted: rows.filter((row) => row.structuralAccepted).length,
-    structuralUnknown: rows.filter((row) => !["passed", "failed"].includes(row.structuralStatus)).length,
     visiblePassed: rows.filter((row) => row.visiblePassed).length,
     compilationPassed: rows.filter((row) => row.compilation === "passed").length,
     compilationFailed: rows.filter((row) => row.compilation === "failed").length,
@@ -171,7 +168,6 @@ function aggregate(rows) {
     operationalErrors: rows.filter((row) => row.operationalError).length,
     meanAttempts: rows.length ? rows.reduce((sum, row) => sum + row.attempts, 0) / rows.length : null,
     meanElapsedSeconds: rows.length ? rows.reduce((sum, row) => sum + row.elapsedSeconds, 0) / rows.length : null,
-    newSecurityFailures: rows.reduce((sum, row) => sum + row.newSecurityFailures, 0),
   };
 }
 
@@ -214,7 +210,7 @@ function attributedUsage(conditions) {
   };
 }
 
-export async function loadSnapshot(results, id, target) {
+export async function loadSnapshot(results, id, target, variant) {
   const runId = relativeId(id);
   const run = await confined(results, path.join(results, ...runId.split("/")));
   const saved = await executionState(run);
@@ -222,8 +218,12 @@ export async function loadSnapshot(results, id, target) {
   const targets = [...new Set(manifest.schedule.map(job => job.target ?? "azure-bicep"))];
   const selectedTarget = target ?? targets[0];
   if (!targets.includes(selectedTarget)) throw new MonitorError("invalid_target","Select a target present in this execution.",400);
-  const scopedTrials = manifest.trials.filter(trial => (trial.target ?? "azure-bicep") === selectedTarget);
-  const scopedSchedule = manifest.schedule.filter(job => (job.target ?? "azure-bicep") === selectedTarget);
+  const variants = [...new Set(manifest.schedule.map(job => job.variant_id ?? "original"))].sort();
+  const selectedVariant = variant ?? "original";
+  if (!variants.includes(selectedVariant)) throw new MonitorError("invalid_variant","Select a prompt variant present in this execution.",400);
+  const inScope = job => (job.target ?? "azure-bicep") === selectedTarget && (job.variant_id ?? "original") === selectedVariant;
+  const scopedTrials = manifest.trials.filter(inScope);
+  const scopedSchedule = manifest.schedule.filter(inScope);
   const warnings = [];
   const status = await observedStatus(manifest,run);
   const operationalRetries = manifest.operational_retries ?? [];
@@ -244,7 +244,7 @@ export async function loadSnapshot(results, id, target) {
   const validationCache = new Map();
   const rows = [];
   for (const [trialIndex, trial] of manifest.trials.entries()) {
-    if ((trial.target ?? "azure-bicep") !== selectedTarget) continue;
+    if (!inScope(trial)) continue;
     for (const arm of ARMS) {
       const condition = trial.conditions[arm];
       const candidate = condition.candidates.at(-1);
@@ -262,21 +262,15 @@ export async function loadSnapshot(results, id, target) {
         })());
       }
       const validation = await validationCache.get(candidate);
-      const finalStructure = condition.structural_evaluations.at(-1);
       rows.push({
         trialIndex, scenario: trial.scenario_id, model: trial.model, repetition: trial.repetition, arm,
+        variant: trial.variant_id ?? "original",
         explanation: outcomeSummary(condition, manifest.cloud.enabled),
-        accepted: condition.accepted, structuralAccepted: condition.structural_accepted,
-        structuralStatus: finalStructure?.status ?? "unknown",
+        accepted: condition.accepted,
         visiblePassed: condition.visible_checks_passed, generationFailed: condition.generation_failed,
         operationalError: condition.operational_error, attempts: condition.attempts,
-        elapsedSeconds: condition.elapsed_seconds, newSecurityFailures: condition.new_security_check_failures.length,
+        elapsedSeconds: condition.elapsed_seconds,
         compilation: (validation?.bicep ?? validation?.terraform)?.status ?? "unknown",
-        checkov: validation?.checkov?.status ?? "unknown",
-        conftest: validation?.conftest?.status ?? "unknown",
-        failures: Array.isArray(finalStructure?.checks)
-          ? finalStructure.checks.filter((check) => check.status !== "passed")
-            .map((check) => `${check.id}: ${check.status}${check.reason || check.error ? ` - ${check.reason || check.error}` : ""}`) : [],
       });
     }
   }
@@ -309,10 +303,11 @@ export async function loadSnapshot(results, id, target) {
     run: runId, status, recordedStatus:manifest.status, provider: manifest.provider,
     operationalRetries,
     target:selectedTarget,targets,executionCompleted:manifest.trials.length,executionTotal:manifest.schedule.length,
+    variant:selectedVariant,variants,
     securityCheckIds:manifest.target_security_checks?.[selectedTarget] ?? [],
     checkovEnabled:typeof manifest.validation?.run_checkov === "boolean" ? manifest.validation.run_checkov : null,
     cloudEnabled: manifest.cloud.enabled,
-    assessmentMode:manifest.study?.assessment_mode ?? "finite_contract",
+    assessmentMode:manifest.study.assessment_mode,
     createdAt: manifest.created_at_utc, completedAt: manifest.completed_at_utc ?? null,
     updatedAt: info.mtime.toISOString(), observedAt: new Date().toISOString(),
     completed: scopedTrials.length, total: scopedSchedule.length,
@@ -320,6 +315,7 @@ export async function loadSnapshot(results, id, target) {
     maximumGenerationRequests: manifest.maximum_generation_requests ?? manifest.maximum_physical_model_calls ?? null,
     summaryAvailable, activeJob: nextJob ? {
       scenario: nextJob.scenario_id, model: nextJob.model, repetition: nextJob.repetition,
+      variant: nextJob.variant_id ?? "original",
       retryTrialIndex:retryIndex ?? null,
     } : null,
     usage: {
@@ -392,15 +388,9 @@ export async function listRuns(results) {
 }
 
 export function outcomeSummary(condition, cloudEnabled) {
-  if (condition.accepted === null) return "Requirement satisfaction has not been assessed. Compilation/policy results are separate observations, not a human-quality verdict.";
-  if (condition.accepted) return cloudEnabled
-    ? "All recorded acceptance gates passed for this workflow."
-    : "All enabled visible validators and the finite structural contract passed. Deployment and runtime behavior remain unverified.";
-  if (condition.generation_failed) return "Generation failed; there is no accepted complete candidate.";
-  if (condition.operational_error) return "An execution or validation operation failed. This is an operational failure, not simply a scenario mismatch.";
-  if (!condition.visible_checks_passed) return "Compilation or an enabled policy validator did not pass.";
-  if (!condition.structural_accepted) return "Compilation and enabled policy checks passed, but the independent scenario contract did not. This is a benchmark mismatch, not necessarily invalid or unsafe infrastructure.";
-  return "Static checks passed, but a required deployment/runtime acceptance gate did not pass.";
+  if (condition.generation_failed) return "Generation failed; there is no complete final candidate.";
+  if (condition.operational_error) return "An execution or compiler/provider validation operation failed. This is an operational failure.";
+  return `${condition.visible_checks_passed ? "Compiler/provider validation passed." : "Compiler/provider validation did not pass."} Requirement satisfaction has not been assessed; deployment and runtime behavior are unverified.`;
 }
 
 async function detailSource(results, parameters) {
@@ -422,7 +412,7 @@ async function detailSource(results, parameters) {
   return {runId, directory, manifest, trial, arm, condition, candidate:condition.candidates.at(-1)};
 }
 
-export async function loadDetail(results, parameters, explain) {
+export async function loadDetail(results, parameters) {
   const source = await detailSource(results, parameters);
   const {manifest, trial, condition, arm, directory, candidate} = source;
   const warnings = [];
@@ -430,57 +420,36 @@ export async function loadDetail(results, parameters, explain) {
     try { return await jsonFile(await candidateFile(directory, manifest, candidate, name)); }
     catch (error) { warnings.push(`${name}: ${error.message}`); return null; }
   }
-  const [validation, template] = await Promise.all([artifact("validation.json"), artifact("template.json")]);
-  const evaluation = condition.structural_evaluations.at(-1) ?? {status:"unknown",checks:[]};
-  const contract = manifest.scenarios?.[trial.scenario_id]?.contract;
-  const evidence = {evaluation, template, contract, evaluator_sha256:contract?.version === "network-intents-v1" ? manifest.target_implementation_sha256?.["network_cases.py"] : manifest.acceptance_implementation_sha256};
+  const validation = await artifact("validation.json");
   const terraform = trial.target?.endsWith("-terraform") === true;
   const compilation = terraform ? validation?.terraform : validation?.bicep;
-  let interpretation = {checks:evaluation.checks.map(check => ({
-    ...check, title:check.id, explanation:"See the saved contract and structural report.", evidence:[check.error || check.reason].filter(Boolean),
-  })), warnings:[]};
-  if (condition.accepted === null) interpretation = {checks:[],warnings:["Human requirement satisfaction is unassessed. No resource-shape interpretation is applied."]};
-  else if (explain && evidence.contract) interpretation = await explain(evidence);
-  else warnings.push("Detailed resource interpretation is unavailable. Use the project Python environment and the saved scenario contract; recorded results are unchanged.");
   const limit = arm === "one_shot" ? 1 : manifest.study?.max_iterations;
   const stopped = arm === "one_shot" ? "One-shot always uses one generation and does not refine."
     : condition.generation_failed ? "Generation failed, so refinement stopped."
     : condition.visible_checks_passed ? "Refinement stopped when the enabled visible validators passed."
     : condition.attempts >= limit ? "The attempt budget was reached without a visible-validator pass."
     : "Inspect the recorded generation and validator evidence for the stopping cause.";
-  const policyResults = validation?.checkov?.results;
-  if (policyResults !== undefined && !Array.isArray(policyResults)) warnings.push("Checkov result details have an invalid shape; inspect the downloaded validator report.");
-  const policyFailures = (Array.isArray(policyResults) ? policyResults : [])
-    .filter(check => object(check) && check.result === "failed")
-    .map(check => `${check.check_id}: ${check.check_name}${check.resource ? ` / ${check.resource}` : ""}`);
-  if (validation?.checkov?.baseline_error) policyFailures.push(validation.checkov.baseline_error);
+  const policyFailures = [];
   if (compilation?.status !== "passed") {
     if (compilation?.stderr) policyFailures.push(compilation.stderr);
+    if (compilation?.error) policyFailures.push(compilation.error);
     if (compilation?.diagnostics?.length) policyFailures.push(JSON.stringify(compilation.diagnostics,null,2));
-  }
-  if (validation?.conftest?.status !== "passed" && validation?.conftest?.status !== "disabled") {
-    if (validation?.conftest?.stdout) policyFailures.push(`Conftest diagnostics: ${validation.conftest.stdout}`);
-    if (validation?.conftest?.stderr) policyFailures.push(validation.conftest.stderr);
   }
   const gates = [
     {name:"Generation",status:condition.generation_failed ? "failed" : "passed",description:"Requires a complete model response."},
     {name:terraform ? "Terraform validation" : "Bicep compilation",status:compilation?.status ?? "unknown",description:terraform ? "terraform validate against pinned provider schemas; no plan/apply or runtime test." : "Syntax/type compilation to ARM; not a deployment test."},
-    {name:"Checkov",status:validation?.checkov?.status ?? "unknown",description:validation?.checkov?.selected_check_ids?.length ? `Scoped network baseline: ${validation.checkov.selected_check_ids.join(", ")}. Not the complete Checkov policy universe or a full security assurance.` : "The enabled static security/policy checks, not all possible security requirements."},
-    {name:"Conftest",status:validation?.conftest?.status ?? "unknown",description:"The configured project policy rules."},
-    {name:condition.accepted === null ? "Human requirement review" : "Independent scenario contract",status:evaluation.status,description:condition.accepted === null ? "Awaiting independent review against the original human-written requirements. No exact-resource oracle was used." : "Exact required resources/properties and global benchmark restrictions. This is evaluated after generation/refinement."},
+    {name:"Human requirement review",status:"not_assessed",description:"No scenario-specific evaluator is used. Compiler success does not establish requirement satisfaction."},
   ];
-  if (manifest.cloud.enabled) for (const name of ["deployment", "runtime"]) gates.push({
-    name, status:condition.cloud?.[`${name}_status`] ?? "unknown", description:"Recorded cloud evaluation, separate from static checks.",
-  });
   return {
     run:source.runId, scenario:trial.scenario_id, model:trial.model, repetition:trial.repetition, arm,
+    variant:trial.variant_id ?? "original",
     accepted:condition.accepted, summary:outcomeSummary(condition, manifest.cloud.enabled),
-    attempts:condition.attempts, attemptLimit:limit, gates, checks:interpretation.checks,
-    artifacts:[...(terraform ? [["terraform","Terraform HCL"],["providers","Pinned provider configuration"],["lock","Provider lock"],["arm","Parsed Terraform configuration"]] : [["bicep","Bicep candidate"],["arm","Compiled ARM"]]),["validation","Validator report"],["structure",condition.accepted === null ? "Requirement assessment status" : "Structural report"],["generation","Generation metadata"],["contract",condition.accepted === null ? "Assessment metadata (not an answer key)" : "Scenario contract"]],
-    stopping:`${stopped} ${condition.accepted === null ? "Requirement satisfaction is unassessed and does not control stopping." : "Independent structural diagnostics are held out: they do not enter repair prompts or control stopping."}`,
-    warnings:[...warnings,...interpretation.warnings,...(interpretation.evaluationError ? [interpretation.evaluationError] : [])],
+    attempts:condition.attempts, attemptLimit:limit, gates, checks:[],
+    artifacts:[...(terraform ? [["terraform","Terraform HCL"],["providers","Pinned provider configuration"],["lock","Provider lock"],["arm","Parsed Terraform configuration"]] : [["bicep","Bicep candidate"],["arm","Compiled ARM"]]),["validation","Validator report"],["generation","Generation metadata"]],
+    stopping:`${stopped} Requirement satisfaction is unassessed and does not control stopping.`,
+    warnings,
     policyFailures,
-    sharedInitial:"All three conditions in this paired trial share the initial candidate; repeated appearances are not independent generations.",
+    sharedInitial:"Both conditions in this paired trial share the initial candidate; repeated appearances are not independent generations.",
   };
 }
 
@@ -494,17 +463,19 @@ export async function createMonitor(workspace, { run, controller = null, onError
   ].map(async ([route, filename, type]) => [route, { type, body: await readFile(new URL(`./public/${filename}`, import.meta.url)) }])));
   let selected = run === undefined ? (await listRuns(results))[0]?.run : relativeId(run);
   let selectedTarget;
+  let selectedVariant;
   if (selected) await loadSnapshot(results, selected);
   let closePromise;
   const monitor = {
     get selected() { return selected ?? null; },
     url: null,
     listRuns: () => listRuns(results),
-    snapshot: async (target) => {
+    snapshot: async (target, variant) => {
       selected ??= (await listRuns(results))[0]?.run;
       if (selected) {
-        const result = await loadSnapshot(results,selected,target ?? selectedTarget);
+        const result = await loadSnapshot(results,selected,target ?? selectedTarget,variant ?? selectedVariant);
         selectedTarget = result.target;
+        selectedVariant = result.variant;
         return result;
       }
       return {
@@ -517,6 +488,7 @@ export async function createMonitor(workspace, { run, controller = null, onError
       await loadSnapshot(results, candidate);
       selected = candidate;
       selectedTarget = undefined;
+      selectedVariant = undefined;
     },
     close: () => closePromise ??= new Promise((resolve, reject) => {
       controller?.close();
@@ -547,26 +519,20 @@ export async function createMonitor(workspace, { run, controller = null, onError
       } else if (request.method === "GET" && url.pathname === "/api/runs") {
         send(200, await monitor.listRuns());
       } else if (request.method === "GET" && url.pathname === "/api/state") {
-        if ([...url.searchParams.keys()].some(key => key !== "target") || url.searchParams.getAll("target").length > 1) throw new MonitorError("invalid_target","Only one target query parameter is permitted.",400);
-        send(200, await monitor.snapshot(url.searchParams.get("target") ?? undefined));
+        if ([...url.searchParams.keys()].some(key => !["target","variant"].includes(key)) || ["target","variant"].some(key => url.searchParams.getAll(key).length > 1)) throw new MonitorError("invalid_target","Only one target and one variant query parameter are permitted.",400);
+        send(200, await monitor.snapshot(url.searchParams.get("target") ?? undefined,url.searchParams.get("variant") ?? undefined));
       } else if (request.method === "GET" && url.pathname === "/api/control") {
         send(200, controller ? await controller.state() : { enabled: false });
       } else if (request.method === "GET" && url.pathname === "/api/detail") {
-        send(200, await loadDetail(results, url.searchParams, controller?.explain));
+        send(200, await loadDetail(results, url.searchParams));
       } else if (request.method === "GET" && url.pathname === "/api/detail/artifact") {
         const source = await detailSource(results, url.searchParams);
-        const files = {validation:"validation.json",structure:"structural-acceptance.json",generation:"generation.json",bicep:"template.bicep",terraform:"main.tf",providers:"providers.tf",lock:".terraform.lock.hcl",arm:"template.json",contract:"contract.json"};
+        const files = {validation:"validation.json",generation:"generation.json",bicep:"template.bicep",terraform:"main.tf",providers:"providers.tf",lock:".terraform.lock.hcl",arm:"template.json"};
         const filename = files[url.searchParams.get("file")];
         if (!filename || !Object.hasOwn(files, url.searchParams.get("file"))) throw new MonitorError("invalid_artifact", "Choose a permitted candidate artifact.", 400);
-        if (url.searchParams.get("file") === "contract") {
-          const contract = source.manifest.scenarios?.[source.trial.scenario_id]?.contract;
-          if (!object(contract)) throw new MonitorError("missing_contract", "The saved scenario contract is unavailable.", 404);
-          send(200, contract, "application/json", {"Content-Disposition":'attachment; filename="contract.json"'});
-          return;
-        }
         const file = await candidateFile(source.directory, source.manifest, source.candidate, filename);
         send(200, await readFile(file), filename.endsWith(".json") ? "application/json" : "text/plain", {"Content-Disposition":`attachment; filename="${filename}"`});
-      } else if (request.method === "POST" && ["/api/select", "/api/settings", "/api/plan", "/api/start", "/api/shutdown"].includes(url.pathname)) {
+      } else if (request.method === "POST" && ["/api/select", "/api/settings", "/api/models", "/api/plan", "/api/start", "/api/shutdown"].includes(url.pathname)) {
         if (request.headers.origin !== monitor.url || request.headers["content-type"]?.split(";")[0] !== "application/json") {
           throw new MonitorError("invalid_origin", "Selection requires same-origin JSON.", 403);
         }

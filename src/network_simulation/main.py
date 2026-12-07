@@ -19,12 +19,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--workspace", type=Path, help="Workspace containing scenarios/specs.")
     parser.add_argument("--scenario", action="append", dest="scenarios")
+    parser.add_argument("--model", "--models", dest="models", action="extend", nargs="+",
+                        help="Select study model IDs instead of the YAML model list; may be repeated. Availability is checked before generation.")
     parser.add_argument("--execute", action="store_true", help="Explicitly permit paid model calls.")
     parser.add_argument("--ui", action="store_true", help="Open the integrated static-study dashboard and execution controls.")
     parser.add_argument("--resume", type=Path, help="Resume a managed static run directory, preserving completed paired trials.")
     parser.add_argument("--full-rerun", action="store_true", help="With --resume, copy its parameters into a new execution instead.")
     parser.add_argument("--login", action="store_true", help="Permit Copilot browser sign-in if cached credentials are unavailable (automatic in an interactive terminal).")
-    parser.add_argument("--allow-azure", action="store_true", help="Additionally permit the configured Azure deployment and runtime stages.")
     parser.add_argument("--validate-catalog", action="store_true", help="Validate the selected legacy or multi-cloud scenario catalog without paid operations.")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument(
@@ -59,11 +60,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.full_rerun and not args.resume:
         parser.error("--full-rerun requires --resume")
-    if args.resume and not args.full_rerun and (args.config or args.scenarios or args.output_dir):
-        parser.error("Resume cannot override config, scenarios or output directory; use --full-rerun.")
+    if args.resume and not args.full_rerun and (args.config or args.scenarios or args.output_dir or args.models):
+        parser.error("Resume cannot override config, scenarios, models or output directory; use --full-rerun.")
     if args.ui:
-        if args.dry_run or args.validate_catalog or args.list_scenarios or args.allow_azure:
-            parser.error("--ui cannot combine with --dry-run, --validate-catalog, --list-scenarios or --allow-azure.")
+        if args.dry_run or args.validate_catalog or args.list_scenarios:
+            parser.error("--ui cannot combine with --dry-run, --validate-catalog or --list-scenarios.")
         if args.output_dir:
             parser.error("UI executions are saved under results/ui-runs; --output-dir is not supported with --ui.")
         if args.execute and not (args.config or args.resume):
@@ -83,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
                 parameters["config"] = (base_dir / args.config).resolve().relative_to(base_dir).as_posix()
             if args.scenarios:
                 parameters["scenarios"] = args.scenarios
+            if args.models:
+                parameters["models"] = args.models
             return launch_ui(base_dir, parameters=parameters, execute=args.execute)
         except (OSError, ValueError) as error:
             print(f"Dashboard failed: {error}", file=sys.stderr)
@@ -114,12 +117,16 @@ def main(argv: list[str] | None = None) -> int:
                 config = POCConfig.load_yaml(str(config_path))
         else:
             config = POCConfig.load_yaml(str(config_path)) if config_path else POCConfig()
+            if config_path is None:
+                config.validation.run_checkov = False
+                config.validation.run_opa_policies = False
         if args.login and config.llm.provider != "copilot":
             parser.error("--login is only supported by the Copilot provider.")
         if args.output_dir:
             config.experiment.output_directory = str(args.output_dir)
-        if config.cloud.enabled and args.execute and not args.allow_azure:
-            parser.error("cloud.enabled requires --allow-azure as well as --execute")
+        if args.models:
+            config.study.models = args.models
+            config.llm.model_name = args.models[0]
         scenarios = args.scenarios or source_scenarios or (
             config.experiment.pilot_scenarios
             if config.experiment.experiment_phase == "pilot"
@@ -141,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({
                     "status": "valid", "scenarios": list(plan["scenarios"]),
                     "specifications": plan["requested_scenarios"],
+                    "scenario_target_matrix": plan["scenario_target_matrix"],
                     "skipped_variants": plan["skipped_variants"],
                     "execution_blockers": plan["execution_blockers"],
                     "paid_execution": False,

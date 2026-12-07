@@ -1,4 +1,4 @@
-"""Budget-controlled paired study; held-out checks never enter repair prompts."""
+"""IaC Harness Orchestrator: paired generation and compiler-guided refinement."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -23,26 +22,26 @@ import yaml
 from network_simulation.configuration import POCConfig
 from network_simulation.live_experiment import (
     LiveExperimentRunner,
-    _clean_bicep_response,
+    RESPONSE_EXTRACTION_POLICY,
+    _extract_iac_response,
     _sha256,
     _write_json,
 )
 from network_simulation.scenario_context import resolve_scenario_context, render_requirements
 from network_simulation.usage_accounting import call_usage, workflow_usage
-from network_simulation.study_acceptance import evaluate_structure, scenario_contract
-from network_simulation.study_cloud import AzureStudyBackend
 from network_simulation.study_state import execution_lock, read_checkpoint, save_checkpoint
-from network_simulation.scenario_targets import TARGETS, scenario_variants
+from network_simulation.scenario_targets import TARGETS, scenario_matrix
 from network_simulation.validation.terraform_validator import TerraformValidator
-from network_simulation.validation.checkov_validator import is_checkov_available
 
-ARMS = ("one_shot", "blind_refinement", "tool_feedback")
+ARMS = ("one_shot", "tool_feedback")
 COMMON_PROMPT = """Generate a complete resource-group-scoped Azure Bicep template.
 Implement the supplied high-level scenario, including its security and connectivity requirements.
-Return only Bicep, without fences or explanatory prose. Do not omit required
+Return only complete Bicep source code. Any explanation must be a valid Bicep
+comment. Do not include Markdown fences, standalone prose, plans, or tool-use
+announcements. Do not omit required
 resources to reduce policy findings. Choose a suitable architecture, resource names,
 addressing and resource relationships from the stated requirements.
-Do not create runtime probe VMs: those belong to the independent test harness.
+No runtime probes or cloud deployment are performed by the harness.
 """
 
 
@@ -85,17 +84,12 @@ def summarize_trials(
             values = [record["conditions"][arm] for record in records]
             costs = [item["cost_usd"] for item in values]
             assessed = [item for item in values if item["accepted"] is not None]
-            structural = [item for item in values if item["structural_accepted"] is not None]
             arms[arm] = {
                 "trials": len(values),
                 "accepted": sum(item["accepted"] for item in assessed) if assessed else None,
                 "acceptance_assessed": len(assessed),
                 "acceptance_unassessed": len(values) - len(assessed),
                 "acceptance_rate": sum(item["accepted"] for item in assessed) / len(assessed) if assessed else None,
-                "structural_acceptance_rate": sum(
-                    item["structural_accepted"] for item in structural
-                )
-                / len(structural) if structural else None,
                 "visible_validation_pass_rate": sum(item["visible_checks_passed"] for item in values) / len(values),
                 "usage": workflow_usage(values),
                 "nonconverged": sum(
@@ -118,19 +112,12 @@ def summarize_trials(
                 ),
             }
         comparisons = {}
-        for control in ("one_shot", "blind_refinement"):
-            if any(record["conditions"][arm]["accepted"] is None for record in records for arm in ("tool_feedback", control)):
-                comparisons[f"tool_feedback_minus_{control}"] = {
-                    "status": "not_assessed", "paired_risk_difference": None,
-                    "family_cluster_bootstrap_95_interval": None,
-                    "reason": "Requirement satisfaction awaits independent human review.",
-                }
-                continue
+        for control in ("one_shot",):
             differences: dict[str, list[int]] = defaultdict(list)
             for record in records:
                 differences[record["family"]].append(
-                    int(record["conditions"]["tool_feedback"]["accepted"])
-                    - int(record["conditions"][control]["accepted"])
+                    int(record["conditions"]["tool_feedback"]["visible_checks_passed"])
+                    - int(record["conditions"][control]["visible_checks_passed"])
                 )
             flattened = [value for group in differences.values() for value in group]
             interval = None
@@ -150,6 +137,7 @@ def summarize_trials(
                     estimates[int(0.975 * (samples - 1))],
                 ]
             comparisons[f"tool_feedback_minus_{control}"] = {
+                "outcome": "compilation_provider_validation",
                 "paired_risk_difference": sum(flattened) / len(flattened),
                 "family_cluster_bootstrap_95_interval": interval,
                 "independent_families": len(differences),
@@ -172,7 +160,6 @@ class ControlledStudyRunner:
         bicep_compiler: Any = None,
         checkov_validator: Any = None,
         conftest_validator: Any = None,
-        cloud_backend: Any = None,
         terraform_validator: Any = None,
     ) -> None:
         self.workspace = Path(workspace_dir).resolve()
@@ -185,42 +172,15 @@ class ControlledStudyRunner:
             checkov_validator=checkov_validator,
             conftest_validator=conftest_validator,
         )
-        self.cloud = cloud_backend or AzureStudyBackend(config.cloud)
         self.call_ledger: list[dict[str, Any]] = []
-        self.parameters: dict[str, Any] = {}
-        self.scenario_parameters: dict[str, dict[str, Any]] = {}
         self.terraform = terraform_validator or TerraformValidator(self.workspace)
 
     def plan(self, scenario_ids: list[str]) -> dict[str, Any]:
         self.config.study.validate()
-        if self.config.study.assessment_mode == "human_review" and self.config.cloud.enabled:
-            raise ValueError("Human-review studies are static-only; cloud deployment is not permitted.")
-        self.parameters = {}
-        self.scenario_parameters = {}
-        if self.config.cloud.parameters_file:
-            raw_parameters = json.loads(
-                Path(self.config.cloud.parameters_file).read_text(encoding="utf-8")
-            )
-            if not isinstance(raw_parameters, dict):
-                raise ValueError("Deployment parameters must be a JSON object.")
-            if "scenarios" in raw_parameters:
-                if set(raw_parameters) != {"scenarios"} or not isinstance(
-                    raw_parameters["scenarios"], dict
-                ):
-                    raise ValueError("Scenario parameters cannot mix schemas.")
-                for key, values in raw_parameters["scenarios"].items():
-                    if (
-                        key not in {f"NET-{number:02}" for number in range(1, 11)}
-                        or not isinstance(values, dict)
-                        or not isinstance(values.get("parameters", values), dict)
-                    ):
-                        raise ValueError("Invalid scenario parameter object.")
-                    self.scenario_parameters[key] = values.get("parameters", values)
-            else:
-                self.parameters = raw_parameters.get("parameters", raw_parameters)
-                if not isinstance(self.parameters, dict):
-                    raise ValueError("Deployment parameters must be a JSON object.")
-        self.parameters = {**self.parameters, "studySuffix": "local"}
+        if self.config.cloud.enabled:
+            raise ValueError("IaC harness studies are static-only; cloud deployment evaluation has been removed.")
+        if self.config.validation.run_checkov or self.config.validation.run_opa_policies:
+            raise ValueError("IaC harness studies use compilation/provider validation only; set checkov and opa to false.")
         if not scenario_ids or any(not isinstance(key, str) for key in scenario_ids):
             raise ValueError("Select at least one scenario ID.")
         keys = [key.upper() for key in scenario_ids]
@@ -238,6 +198,7 @@ class ControlledStudyRunner:
                 "All study models must be supported by the configured provider."
             )
         scenarios = {}
+        implementations = []
         skipped_variants = []
         for key in keys:
             sources: dict[str, str] = {}
@@ -248,53 +209,48 @@ class ControlledStudyRunner:
                 return yaml.safe_load(sources[parent])
 
             resolved = resolve_scenario_context(key, load)
-            if "supported_targets" in resolved:
+            if "family" in resolved or "supported_targets" in resolved:
                 if self.config.cloud.enabled:
                     raise ValueError("High-level target scenarios support static-only validation.")
-                variants, skipped = scenario_variants(key, resolved, sources, self.config.study.targets)
-                scenarios.update(variants)
+                scenario, bindings, skipped = scenario_matrix(key, resolved, sources, self.config.study.targets)
+                if bindings:
+                    scenarios[key] = scenario
+                implementations.extend(bindings)
                 skipped_variants.extend(skipped)
                 continue
+            skipped_variants.extend(
+                {"intent": key, "target": target, "reason": "Legacy NET-01 through NET-10 require Azure/Bicep; their original provider-specific requirements are not rewritten."}
+                for target in self.config.study.targets if target != "azure-bicep"
+            )
             if "azure-bicep" not in self.config.study.targets:
-                raise ValueError("Legacy NET-01 through NET-10 specifications require azure-bicep.")
-            contract = {
-                "version": "human-review-v1", "parameters": {"studySuffix": {}},
-                "runtime_checks": [], "scope": "Human requirement assessment is pending.",
-            } if self.config.study.assessment_mode == "human_review" else scenario_contract(key)
-            supplied = self.scenario_parameters.get(key, self.parameters)
-            unknown = supplied.keys() - contract["parameters"].keys()
-            if unknown:
-                raise ValueError(
-                    f"{key}: unknown deployment parameter names: {', '.join(sorted(unknown))}"
-                )
+                continue
             scenarios[key] = {
                 "specification": resolved,
                 "sources": sources,
-                "contract": contract,
+                "scope": "provider_specific",
                 "family": _family(key),
                 "specification_sha256": _sha256(
                     yaml.safe_dump(resolved, sort_keys=True)
                 ),
             }
-            skipped_variants.extend(
-                {"intent":key,"target":target,"reason":"NET-01 through NET-10 retain their Azure/Bicep scope; NET-11 through NET-30 declare supported targets in YAML."}
-                for target in self.config.study.targets if target != "azure-bicep"
-            )
-        if not scenarios:
+            implementations.append({"scenario_id": key, "target": "azure-bicep"})
+        if not implementations:
             raise ValueError("No supported scenario/target variants were selected.")
-        terraform_targets = {scenario["target"] for scenario in scenarios.values() if scenario.get("target","azure-bicep") != "azure-bicep"}
+        active_targets = {binding["target"] for binding in implementations}
+        terraform_targets = {target for target in active_targets if TARGETS[target]["language"] == "terraform"}
         if terraform_targets and (not self.config.validation.validate_terraform_syntax or self.config.validation.run_opa_policies):
             raise ValueError("Terraform requires validate_terraform_syntax: true and opa: false. Existing ARM Rego policies cannot validate Terraform.")
         for scenario in scenarios.values():
-            if "target" in scenario:
-                scenario["specification_sha256"] = _sha256(yaml.safe_dump(scenario["specification"],sort_keys=True))
+            scenario["specification_sha256"] = _sha256(yaml.safe_dump(scenario["specification"],sort_keys=True))
+            scenario["requirements_sha256"] = _sha256(render_requirements(scenario["specification"]))
         rng = random.Random(self.config.study.random_seed)
         endpoint = urlsplit(self.config.llm.azure_endpoint or "")
         jobs = [
-            {"scenario_id": key, "model": model, "repetition": repetition,
-             **({"target":scenarios[key]["target"],"intent":scenarios[key]["intent"]} if "target" in scenarios[key] else {})}
+            {"scenario_id": binding["scenario_id"], "model": model, "repetition": repetition,
+             **({"target": binding["target"], "intent": binding["scenario_id"]}
+                if "intent" in scenarios[binding["scenario_id"]] else {})}
             for model in models
-            for key in scenarios
+            for binding in implementations
             for repetition in range(1, self.config.study.repetitions + 1)
         ]
         rng.shuffle(jobs)
@@ -303,18 +259,24 @@ class ControlledStudyRunner:
         return {
             "schema_version": 1,
             "mode": "controlled_study",
-            "prompt_protocol": "human-readable-requirements-v2",
-            "execution_blockers": [
-                "Independent requirements-based acceptance is not implemented for the new high-level specs. "
-                "Paid study execution is blocked; the removed exact-resource oracle must not score these scenarios."
-            ] if any("target" in scenario for scenario in scenarios.values()) and self.config.study.assessment_mode != "human_review" else [],
+            "scenario_layout": "independent-intent-target-matrix-v1",
+            "prompt_protocol": "human-readable-requirements-code-only-v3",
+            "response_extraction_policy": RESPONSE_EXTRACTION_POLICY,
+            "workflow_protocol": "compilation-paired-two-arm-v1",
+            "conditions": list(ARMS),
+            "execution_blockers": [],
             "models": models,
             "requested_scenarios":keys,
             "skipped_variants":skipped_variants,
-            "target_prompts": {target:self._target_prompt(target) for target in sorted({scenario.get("target","azure-bicep") for scenario in scenarios.values()})},
+            "scenario_target_matrix": [
+                {**binding, "cloud": TARGETS[binding["target"]]["cloud"], "method": TARGETS[binding["target"]]["language"]}
+                for binding in implementations
+            ],
+            "target_definitions": {target: dict(TARGETS[target]) for target in sorted(active_targets)},
+            "target_prompts": {target:self._target_prompt(target) for target in sorted(active_targets)},
             "target_implementation_sha256": {
                 filename.name:_sha256((Path(__file__).parent / filename).read_text(encoding="utf-8"))
-                for filename in (Path("scenario_targets.py"),Path("scenario_context.py"),Path("usage_accounting.py"),Path("live_experiment.py"),Path("validation") / "terraform_source.py",Path("validation") / "terraform_validator.py",Path("validation") / "checkov_validator.py",Path("validation") / "environment.py")
+                for filename in (Path("scenario_targets.py"),Path("scenario_context.py"),Path("usage_accounting.py"),Path("live_experiment.py"),Path("validation") / "terraform_validator.py",Path("validation") / "checkov_validator.py",Path("validation") / "environment.py")
             },
             "provider": self.config.llm.provider,
             "authentication_mode": self.config.llm.authentication_mode,
@@ -329,106 +291,25 @@ class ControlledStudyRunner:
             "generation_settings": self.config.llm.generation_settings,
             "common_prompt": COMMON_PROMPT,
             "common_prompt_sha256": _sha256(COMMON_PROMPT),
-            "acceptance_implementation_sha256": _sha256(
-                Path(__file__)
-                .with_name("study_acceptance.py")
-                .read_text(encoding="utf-8")
-            ),
             "runner_implementation_sha256": _sha256(Path(__file__).read_text(encoding="utf-8")),
             "scenarios": scenarios,
             "schedule": jobs,
             "maximum_physical_model_calls": len(jobs)
-            * (1 + 2 * (self.config.study.max_iterations - 1))
+            * self.config.study.max_iterations
             if self.config.llm.provider != "copilot" else None,
             "maximum_generation_requests": len(jobs)
-            * (1 + 2 * (self.config.study.max_iterations - 1)),
+            * self.config.study.max_iterations,
             "model_call_accounting": "Copilot SDK invocations; backend retries may add inference calls."
             if self.config.llm.provider == "copilot" else "Direct Responses API requests.",
-            "maximum_cloud_deployments": len(jobs) * len(ARMS)
-            if self.config.cloud.enabled
-            else 0,
-            "primary_outcome": "Compilation and visible policy outcomes; requirement satisfaction is unassessed pending human review."
-            if self.config.study.assessment_mode == "human_review"
-            else "High-level requirement acceptance is not implemented; execution blocked."
-            if any("target" in scenario for scenario in scenarios.values())
-            else "final full acceptance within budget"
-            if self.config.cloud.enabled
-            else "final finite structural acceptance within budget (runtime unverified)",
-            "stopping_rule": "Stop each arm on visible-validator pass, generation failure, or K attempts; never stop on held-out acceptance.",
+            "maximum_cloud_deployments": 0,
+            "primary_outcome": "Final compilation/provider-validation pass; requirement satisfaction is unassessed.",
+            "stopping_rule": "Stop on compilation/provider-validation pass, generation failure, or K attempts.",
             "exclusions": "No post-generation trial exclusions. Operational failures remain in the denominator.",
             "shared_initial_cost": "Each workflow includes the common candidate cost; physical ledger counts it once.",
             "cost_basis": "Copilot allowance/credits; token prices are not Copilot invoices."
             if self.config.llm.provider == "copilot" else "Nominal model-token cost estimates from user rates, not invoices. Azure resource costs and caching discounts are not inferred.",
-            "parameter_overrides": {
-                "studySuffix": "local for structural evaluation; unique per cloud deployment"
-            },
             "paid_execution": False,
-            "cloud_binding_errors": self._cloud_binding_errors(scenarios),
         }
-
-    def _cloud_binding_errors(self, scenarios: dict[str, Any]) -> list[str]:
-        if not self.config.cloud.enabled or not isinstance(
-            self.cloud, AzureStudyBackend
-        ):
-            return []
-        errors = []
-        try:
-            if not self.config.cloud.runtime_bindings_file:
-                raise ValueError("cloud.runtime_bindings_file is required.")
-            raw = json.loads(
-                Path(self.config.cloud.runtime_bindings_file).read_text(
-                    encoding="utf-8"
-                )
-            )
-            if not isinstance(raw, dict):
-                raise TypeError(
-                    "Runtime bindings must be a scenario-keyed JSON object."
-                )
-        except (OSError, ValueError, TypeError) as error:
-            return [f"Runtime bindings: {error}"]
-        for key, scenario in scenarios.items():
-            supplied = self.scenario_parameters.get(key, self.parameters)
-            for name, declaration in scenario["contract"]["parameters"].items():
-                if "defaultValue" not in declaration and name not in supplied:
-                    errors.append(f"{key}: missing required cloud parameter {name}.")
-            binding = raw.get(key)
-            if not isinstance(binding, dict):
-                errors.append(f"{key}: missing runtime bindings.")
-                continue
-            for check in scenario["contract"]["runtime_checks"]:
-                required = (
-                    (("destination", "service_resources"),)
-                    if check["kind"] == "public_access_disabled"
-                    else (
-                        ("source", "sources"),
-                        ("destination", "destinations"),
-                    )
-                )
-                for field, section in required:
-                    values = binding.get(section)
-                    if not isinstance(values, dict) or check[field] not in values:
-                        errors.append(
-                            f"{key}/{check['id']}: missing {section}.{check[field]}."
-                        )
-                dns = binding.get("dns_private_addresses", {})
-                if check["kind"] == "dns_private" and (
-                    not isinstance(dns, dict) or check["destination"] not in dns
-                ):
-                    errors.append(
-                        f"{key}/{check['id']}: missing private DNS address evidence."
-                    )
-                if check["kind"] == "egress_ip" and not binding.get(
-                    "expected_egress_ip"
-                ):
-                    errors.append(
-                        f"{key}/{check['id']}: missing expected egress IP evidence."
-                    )
-                routes = binding.get("route_destinations", {})
-                if check["kind"] == "route" and (
-                    not isinstance(routes, dict) or check["destination"] not in routes
-                ):
-                    errors.append(f"{key}/{check['id']}: missing next-hop evidence.")
-        return errors
 
     def run(
         self, scenario_ids: list[str], *, allow_browser_auth: bool = False,
@@ -541,14 +422,12 @@ class ControlledStudyRunner:
         save_checkpoint(directory, manifest, self.call_ledger)
         if on_started:
             on_started(directory)
-        targets = {scenario.get("target","azure-bicep") for scenario in plan["scenarios"].values()}
+        targets = {binding["target"] for binding in plan["scenario_target_matrix"]}
         errors = self.validator._preflight_errors() if "azure-bicep" in targets else []
-        tf_targets = sorted(targets - {"azure-bicep"})
+        tf_targets = sorted(target for target in targets if TARGETS[target]["language"] == "terraform")
         if tf_targets:
             errors.extend(self.terraform.preflight(tf_targets,initialize=True))
             manifest["tool_versions"]["terraform"] = getattr(self.terraform,"tool_version",None)
-            if self.config.validation.run_checkov and self.validator.checkov_validator is None and not is_checkov_available():
-                errors.append("Checkov is unavailable.")
         if not errors and self.config.llm.provider == "copilot" and any(
             model not in self.clients for model in plan["models"]
         ):
@@ -566,15 +445,8 @@ class ControlledStudyRunner:
                 errors.append(str(error))
         if "azure-bicep" in targets and not self.config.validation.validate_bicep_syntax:
             errors.append(
-                "Controlled studies require Bicep compilation for independent structural evaluation."
+                "Controlled studies require Bicep compilation."
             )
-        errors.extend(plan["cloud_binding_errors"])
-        if (
-            not errors
-            and self.config.cloud.enabled
-            and isinstance(self.cloud, AzureStudyBackend)
-        ):
-            errors.extend(self.cloud.preflight(scenario_ids))
         if errors:
             manifest.update(status="blocked_preflight", preflight_errors=errors)
             save_checkpoint(directory, manifest, self.call_ledger)
@@ -588,7 +460,6 @@ class ControlledStudyRunner:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
             _write_json(destination / "resolved.json", scenario["specification"])
-            _write_json(destination / "contract.json", scenario["contract"])
         for index, job in enumerate(plan["schedule"], 1):
             if index <= len(manifest["trials"]):
                 continue
@@ -642,12 +513,6 @@ class ControlledStudyRunner:
             )
             else "completed_with_operational_failures"
         )
-        manifest["retained_resource_groups"] = [
-            condition["cloud"]["retained_resource_group"]
-            for trial in manifest["trials"]
-            for condition in trial["conditions"].values()
-            if condition["cloud"].get("retained_resource_group")
-        ]
         manifest["elapsed_seconds"] = manifest.get("elapsed_seconds", 0) + time.perf_counter() - started
         manifest["completed_at_utc"] = datetime.now(UTC).isoformat()
         _write_json(directory / "summary.json", manifest["summary"])
@@ -656,12 +521,17 @@ class ControlledStudyRunner:
 
     @staticmethod
     def _target_prompt(target: str) -> str:
+        gcp_context = (
+            f" Use hashicorp/{TARGETS[target]['provider']} {TARGETS[target]['version']} for Google Cloud (GCP). The harness supplies the placeholder project iac-static-validation and default region us-central1; choose any required zones or resource-specific regions explicitly."
+            if target == "gcp-terraform" else ""
+        )
         dialect = (
             "Generate a complete resource-group-scoped Azure Bicep template for the supplied requirements."
             if target=="azure-bicep" else
-            f"Generate Terraform HCL resource blocks for {TARGETS[target]['cloud']}. The harness supplies the pinned official provider configuration and region. Do not include terraform, provider, backend, module, data, variable, local or output blocks. Use literal values and direct resource references; executable provisioners and dynamic resource expansion are unsupported by the static validator."
+            f"Generate complete Terraform HCL for {TARGETS[target]['cloud']}. The harness supplies the pinned official provider configuration and region; do not duplicate that configuration or include a backend. Use Terraform language constructs as needed for the requirements. Candidates are checked directly with terraform validate, without a custom HCL parser or structural restrictions. Modules or additional providers requiring initialization must already be available; the harness initializes only its pinned provider before loading candidate code."
         )
-        return dialect + "\nChoose the architecture, names, addressing and relationships needed to satisfy the high-level scenario. Do not deploy application workloads or runtime probe VMs. Return complete code only, without fences or prose. Static validation does not prove network behavior.\n"
+        language = "Bicep" if target == "azure-bicep" else "Terraform HCL"
+        return dialect + gcp_context + f"\nChoose the architecture, names, addressing and relationships needed to satisfy the high-level scenario. Do not deploy application workloads or runtime probe VMs. Return only complete {language} source code. Any explanation must be a valid {language} comment. Do not include Markdown fences, standalone prose, plans, or tool-use announcements. Static validation does not prove network behavior.\n"
 
     def _redact(self, text: str) -> str:
         for value in (
@@ -685,14 +555,17 @@ class ControlledStudyRunner:
             "usage": None,
             "cost_usd": None,
             "status": "generation_failed",
+            "response_extraction": {"policy": RESPONSE_EXTRACTION_POLICY, "status": "rejected"},
         }
         client = self.clients[model]
         try:
             response = client(prompt)
             if not isinstance(response, str) or not response.strip():
                 raise ValueError("Model returned empty/non-text output.")
-            template = _clean_bicep_response(response)
             (directory / "response.txt").write_text(response, encoding="utf-8")
+            record["response_sha256"] = _sha256(response)
+            template, mode = _extract_iac_response(response, TARGETS[target]["language"])
+            record["response_extraction"].update(status="extracted", mode=mode)
             (directory / TARGETS[target]["file"]).write_text(template, encoding="utf-8")
             record.update(
                 status="generated",
@@ -734,22 +607,19 @@ class ControlledStudyRunner:
             return {"generation": {"status": "failed", "error": candidate["error"]}}
         path = Path(candidate["directory"])
         started = time.perf_counter()
+        target = candidate.get("target", "azure-bicep")
         try:
-            target = candidate.get("target","azure-bicep")
             if target == "azure-bicep":
-                validation = self.validator.validate_candidate(path / "template.bicep",scenario_id)
+                report = self.validator.validate_candidate(path / "template.bicep",scenario_id)
+                validation = {"bicep": report["bicep"]}
             else:
                 compiled = self.terraform.validate(path / "main.tf",target)
-                validation = {"terraform":compiled,"conftest":{"status":"disabled","reason":"ARM-only Rego policies are not applicable to Terraform."}}
-                validation["checkov"] = (
-                    self.validator.validate_checkov(path / "main.tf",scenario_id,"terraform")
-                    if self.config.validation.run_checkov and compiled["status"]=="passed" else
-                    {"status":"not_run","reason":"Terraform validation did not pass."}
-                    if self.config.validation.run_checkov else {"status":"disabled"}
-                )
+                validation = {"terraform": compiled}
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             validation = {
-                "validator": {"status": "error", "error": self._redact(str(error))}
+                "bicep" if target == "azure-bicep" else "terraform": {
+                    "status": "error", "error": self._redact(str(error)),
+                }
             }
         candidate["validation_seconds"] = time.perf_counter() - started
         _write_json(path / "validation.json", validation)
@@ -758,7 +628,7 @@ class ControlledStudyRunner:
     @staticmethod
     def _passed(validation: dict[str, Any]) -> bool:
         return bool(validation) and all(
-            value.get("status") in ("passed", "disabled")
+            value.get("status") == "passed"
             for value in validation.values()
         )
 
@@ -766,11 +636,11 @@ class ControlledStudyRunner:
         self, job: dict[str, Any], scenario: dict[str, Any], directory: Path
     ) -> dict[str, Any]:
         spec = render_requirements(scenario["specification"])
-        target = scenario.get("target","azure-bicep")
+        target = job.get("target", scenario.get("target", "azure-bicep"))
         source_file = TARGETS[target]["file"]
         generation_options = {"target":target} if target != "azure-bicep" else {}
         prompt = (
-            (self._target_prompt(target) if "target" in scenario else COMMON_PROMPT)
+            (self._target_prompt(target) if "intent" in scenario or "target" in scenario else COMMON_PROMPT)
             + "\nScenario:\n"
             + spec
         )
@@ -789,58 +659,25 @@ class ControlledStudyRunner:
                 previous = (
                     Path(candidates[-1]["directory"]) / source_file
                 ).read_text(encoding="utf-8")
-                instruction = "Review and improve the complete template against the scenario. No validator diagnostics are supplied."
-                if arm == "tool_feedback":
-                    instruction = (
-                        "Repair the template using these visible validator diagnostics:\n"
-                        + json.dumps(validations[-1], indent=2)
-                    )
+                instruction = (
+                    "Repair the template using these compiler/provider diagnostics:\n"
+                    + json.dumps(validations[-1], indent=2)
+                )
                 revised = self._generate(
                     job["model"],
-                    prompt + "\n" + instruction + "\nCurrent template:\n" + previous,
+                    prompt + "\n" + instruction + "\nCurrent template:\n" + previous
+                    + "\nReturn only the complete corrected source code. Any explanation must be a valid comment in the target language. Do not include Markdown fences, standalone prose, plans, or tool-use announcements.",
                     directory / arm / f"iteration-{iteration:02d}",
                     **generation_options,
                 )
                 candidates.append(revised)
                 validations.append(self._visible(revised, job["scenario_id"]))
             trajectories[arm] = (candidates, validations)
-        # Evaluation begins only after all model trajectories have been frozen.
         conditions = {}
         for arm in ARMS:
             candidates, validations = trajectories[arm]
-            started = time.perf_counter()
-            evaluations = []
-            for candidate in candidates:
-                parameters = {
-                    **self.scenario_parameters.get(job["scenario_id"], self.parameters),
-                    "studySuffix": "local",
-                }
-                evaluation = {
-                    "status": "not_assessed", "checks": [],
-                    "reason": "Human-written requirements await independent human review; no resource-shape oracle is applied.",
-                } if self.config.study.assessment_mode == "human_review" else {
-                    "status": "not_automated", "checks": [],
-                    "reason": "No independent high-level requirements evaluator is implemented.",
-                } if "target" in scenario else evaluate_structure(
-                    Path(candidate["directory"]) / "template.json",
-                    job["scenario_id"],
-                    parameters,
-                )
-                evaluations.append(evaluation)
-                _write_json(
-                    Path(candidate["directory"]) / "structural-acceptance.json",
-                    evaluation,
-                )
             final = candidates[-1]
             visible_passed = self._passed(validations[-1])
-            structural_passed = None if self.config.study.assessment_mode == "human_review" else (
-                final["status"] == "generated" and evaluations[-1]["status"] == "passed"
-            )
-            cloud = {
-                "deployment_status": "disabled",
-                "runtime_status": "not_run",
-                "runtime_checks": [],
-            }
             operational_error = final["status"] != "generated" or any(
                 value.get("status")
                 in (
@@ -851,93 +688,11 @@ class ControlledStudyRunner:
                 )
                 for value in validations[-1].values()
             )
-            if self.config.cloud.enabled:
-                if visible_passed and structural_passed:
-                    try:
-                        cloud = self.cloud.evaluate(
-                            Path(final["directory"]) / "template.json",
-                            directory / arm / "cloud",
-                            job["scenario_id"],
-                            scenario["contract"]["runtime_checks"],
-                        )
-                    except (
-                        OSError,
-                        ValueError,
-                        RuntimeError,
-                        subprocess.SubprocessError,
-                    ) as error:
-                        cloud = {
-                            "deployment_status": "blocked",
-                            "runtime_checks": [],
-                            "reason": self._redact(str(error)),
-                        }
-                    expected_ids = {
-                        item["id"] for item in scenario["contract"]["runtime_checks"]
-                    }
-                    observed = cloud.get("runtime_checks", [])
-                    coverage_complete = (
-                        isinstance(observed, list)
-                        and len(observed) == len(expected_ids)
-                        and all(isinstance(item, dict) for item in observed)
-                        and {item.get("id") for item in observed} == expected_ids
-                    )
-                    runtime_passed = coverage_complete and all(
-                        item.get("status") == "passed" for item in observed
-                    )
-                    cloud["runtime_status"] = (
-                        "passed" if runtime_passed else "failed_or_blocked"
-                    )
-                    operational_error = (
-                        operational_error
-                        or not coverage_complete
-                        or cloud.get("deployment_status") in ("blocked", "error")
-                        or cloud.get("cleanup_status") == "failed"
-                        or any(
-                            item.get("status") == "blocked"
-                            for item in (observed if isinstance(observed, list) else [])
-                            if isinstance(item, dict)
-                        )
-                    )
-                else:
-                    cloud = {
-                        "deployment_status": "not_run",
-                        "runtime_status": "not_run",
-                        "reason": "Candidate did not pass visible and structural checks.",
-                    }
-            acceptance = None if self.config.study.assessment_mode == "human_review" else (
-                visible_passed
-                and structural_passed
-                and (
-                    not self.config.cloud.enabled
-                    or (
-                        cloud.get("deployment_status") == "passed"
-                        and cloud.get("runtime_status") == "passed"
-                    )
-                )
-            )
             costs = [item["cost_usd"] for item in candidates]
-            violation_ids = []
-            for validation in validations:
-                checkov = validation.get("checkov", {})
-                violation_ids.append(
-                    {
-                        (str(item["check_id"]), str(item.get("resource", "unknown")))
-                        for item in checkov.get("security_violations", [])
-                        if isinstance(item, dict) and item.get("check_id")
-                    }
-                    if checkov.get("status") in ("passed", "failed")
-                    else None
-                )
             conditions[arm] = {
-                "accepted": acceptance,
-                "structural_accepted": structural_passed,
-                "requirement_assessment": {"status": "awaiting_human_review", "decision": None}
-                if self.config.study.assessment_mode == "human_review" else None,
-                "acceptance_scope": "human_review_pending"
-                if self.config.study.assessment_mode == "human_review"
-                else "full_deployment_and_runtime"
-                if self.config.cloud.enabled
-                else "finite_structural_only",
+                "accepted": None,
+                "requirement_assessment": {"status": "awaiting_human_review", "decision": None},
+                "acceptance_scope": "human_review_pending",
                 "visible_checks_passed": visible_passed,
                 "generation_failed": any(
                     item["status"] != "generated" for item in candidates
@@ -947,9 +702,7 @@ class ControlledStudyRunner:
                 "elapsed_seconds": sum(
                     item["generation_seconds"] + item.get("validation_seconds", 0)
                     for item in candidates
-                )
-                + time.perf_counter()
-                - started,
+                ),
                 "cost_usd": sum(costs)
                 if all(cost is not None for cost in costs)
                 else None,
@@ -961,22 +714,12 @@ class ControlledStudyRunner:
                 else None,
                 "usage_accounting": call_usage(candidates),
                 "candidates": [item["directory"] for item in candidates],
-                "structural_evaluations": evaluations,
-                "cloud": cloud,
-                "new_security_check_failures": [
-                    [
-                        {"check_id": check_id, "resource": resource}
-                        for check_id, resource in sorted(current - previous)
-                    ]
-                    if current is not None and previous is not None
-                    else None
-                    for previous, current in pairwise(violation_ids)
-                ],
             }
         record = {
             **job,
             "family": scenario["family"],
             "specification_sha256": scenario["specification_sha256"],
+            "requirements_sha256": _sha256(spec),
             "conditions": conditions,
         }
         if self.config.study.assessment_mode == "human_review":
