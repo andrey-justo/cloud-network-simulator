@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from test_intent_evaluation import POLICY, case_fixture
 
+from network_simulation.intent_evaluation import file_digest
 from network_simulation.intent_planning import (
     capture,
     export_batch,
@@ -13,7 +14,6 @@ from network_simulation.intent_planning import (
     reusable_plan,
 )
 from network_simulation.robustness import digest
-from network_simulation.secondary_metrics import file_digest
 from network_simulation.study_state import atomic_json
 
 pytest.importorskip("hcl2", reason="Install the intent extra for HCL preflight tests.")

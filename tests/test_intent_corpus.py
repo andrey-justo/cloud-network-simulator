@@ -6,8 +6,7 @@ import pytest
 from test_intent_evaluation import OPA, ROOT, case_fixture, plan_fixture
 
 from network_simulation.intent_corpus import evaluate_corpus, prepare_corpus
-from network_simulation.intent_evaluation import evaluate
-from network_simulation.secondary_metrics import file_digest
+from network_simulation.intent_evaluation import evaluate, file_digest
 from network_simulation.study_state import atomic_json
 
 LIBRARY = ROOT / "policies" / "aws" / "intent-components.rego"

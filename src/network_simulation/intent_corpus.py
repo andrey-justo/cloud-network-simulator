@@ -16,11 +16,11 @@ from typing import Any
 from network_simulation.intent_evaluation import (
     UPSTREAM,
     evaluate,
+    file_digest,
     json_object,
     load_policy,
 )
 from network_simulation.robustness import digest
-from network_simulation.secondary_metrics import file_digest
 from network_simulation.study_state import atomic_json
 
 logger = logging.getLogger(__name__)

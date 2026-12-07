@@ -7,6 +7,7 @@ Never generates code, invokes Terraform, authenticates, or deploys resources.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -18,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 from network_simulation.robustness import digest
-from network_simulation.secondary_metrics import file_digest
 from network_simulation.study_state import atomic_json, evidence_path, read_checkpoint
 from network_simulation.validation.environment import isolated_environment
 
@@ -29,6 +29,11 @@ UPSTREAM = {
     "adaptation": "Saved outputs only, explicit policy coverage and approval, three-state checks, no generation or planning.",
 }
 LABELS = {"supported", "contradicted", "indeterminate"}
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def json_object(path: Path) -> dict[str, Any]:

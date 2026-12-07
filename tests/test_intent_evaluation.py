@@ -8,13 +8,13 @@ import pytest
 
 from network_simulation.intent_evaluation import (
     evaluate,
+    file_digest,
     load_policy,
     main,
     parse_findings,
     prepare,
 )
 from network_simulation.robustness import digest
-from network_simulation.secondary_metrics import file_digest
 from network_simulation.study_state import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
