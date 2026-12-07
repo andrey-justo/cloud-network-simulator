@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "scenario_id": "NET-11",
+  "specification_sha256": "20c2403fdab8435cf247391915d1947ae89aac08816caa047871e4d08b20cd42",
+  "requirements_sha256": "a8872308fca1c0191e4bc5af80e05b56fc37bc62ce99e1099a4b1c445f7f65e8",
+  "context": {
+    "target": "aws-terraform",
+    "terraform_version": "1.9.8",
+    "provider": "hashicorp/aws",
+    "provider_version": "5.70.0"
+  },
+  "policy": "intent.rego",
+  "policy_sha256": "bd6a0927b15078a462daa5750ca064bca32026ec7b90ee35b3b03651203db980",
+  "query": "data.harness_intent.checks",
+  "coverage": "partial",
+  "checks": [
+    {
+      "id": "private_addressing",
+      "requirement_quote": "Workloads have private IPv4 addresses in a nonoverlapping address space.",
+      "scope": "Only RFC1918 IPv4 VPC CIDRs, not individual workload addresses."
+    },
+    {
+      "id": "network_nonoverlap",
+      "requirement_quote": "Workloads have private IPv4 addresses in a nonoverlapping address space.",
+      "scope": "Pairwise disjoint primary IPv4 CIDRs of declared managed VPC resources."
+    },
+    {
+      "id": "subnet_containment",
+      "requirement_quote": "Subnet addresses are contained within the network address space.",
+      "scope": "Declared managed subnet CIDRs inside their ID-matched declared VPC primary CIDRs. Unknown IDs remain indeterminate."
+    }
+  ],
+  "uncovered_obligations": [
+    "Actual private addressing of all workload types, launch templates, network interfaces, and managed services.",
+    "Private communication between workloads in the same subnet, including security groups and network ACLs.",
+    "Blocking unsolicited Internet traffic, including routes, gateways, public associations, and access controls.",
+    "No public workload address assignment.",
+    "Overlap among subnet CIDRs and additional VPC CIDR associations are outside these draft checks.",
+    "Existing or data-sourced networks, alternate resource representations, and absent managed network context remain indeterminate, not automatic violations."
+  ],
+  "review": {
+    "status": "draft",
+    "reviewer": null,
+    "reviewed_at": null,
+    "notes": "AI-assisted initial adaptation for independent approval. Synthetic tests are not independent review or real-output conformance evidence."
+  },
+  "attribution": {
+    "method": "https://github.com/autoiac-project/iac-eval",
+    "revision": "b75a90b32a9733b17b12cf82535121793cb228e5",
+    "policy_origin": "New partial policy for the harness's frozen NET-11 requirements. Not an original IaC-Eval task or policy."
+  }
+}

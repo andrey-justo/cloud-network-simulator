@@ -21,6 +21,9 @@ copilot = [
 judge = [
   "jsonschema>=4,<5",
 ]
+intent = [
+  "bc-python-hcl2==0.4.3",
+]
 azure-auth = [
   "azure-identity>=1.23,<2",
 ]
