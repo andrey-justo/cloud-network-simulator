@@ -18,6 +18,19 @@ Set `study.robustness_variants` to the number of randomized variants **in additi
 to the original**; `0` (default) preserves ordinary study scheduling.
 `study.random_seed` controls the reproducible variants as well as scheduling.
 
+### Why seed and count?
+
+- **Seed** makes the local shuffling repeatable. The same seed, scenario and
+  generator produce the same presentations. It does not make LLM responses
+  deterministic and is not a model sampling parameter.
+- **Count** is `study.robustness_variants`: how many alternate presentations to
+  generate in addition to the original. It controls experiment scope and the
+  previewed request budget, not the number of repeated trials. For example,
+  count 2 selects the original plus two alternatives; count 0 disables the mode.
+- **No bundle checksums are needed.** The loader compares complete parsed
+  content with the deterministic expected content. The YAML records the seed
+  for regeneration and derives its variant count from the list.
+
 Using [the example configuration](../../configs/robustness-static.yaml):
 
 ```powershell
@@ -29,14 +42,17 @@ Using [the example configuration](../../configs/robustness-static.yaml):
 Preparation is local and makes no generation calls. Bundles are stored as:
 
 ```text
-scenarios\robustness\NET-11\seed-1729-n2.json
+scenarios\robustness\NET-11\seed-1729-n2.yaml
 ```
 
-The JSON contains protocol/seed, resolved specification hash, original prompt
-requirements hash and complete variant texts/hashes. Inspect and version these
+The YAML contains the protocol, scenario ID, seed and complete variant texts
+as readable literal blocks. It has no SHA fields or duplicated count:
+the number of variants is the length of `variants`. Inspect and version these
 alongside the corresponding scenario specifications. Existing different bundles
-are never silently overwritten. A modified/stale bundle fails planning before
-model generation; archive it deliberately or choose a new seed/count.
+are never silently overwritten. The loader compares the complete parsed content
+with the expected presentations, so stale or edited bundles still fail before
+model generation without requiring checksums. Archive them deliberately or
+choose a new seed/count.
 The study rejects missing bundles rather than silently regenerating or
 substituting original prompts. Changing the algorithm changes its protocol and
 frozen implementation fingerprint.
@@ -53,13 +69,13 @@ perturbations of a scenario, **not independent scenario repetitions**.
 
 ## Saved results and monitor
 
-Plans freeze all selected variant text and hashes. Trial/checkpoint/retry
+Plans freeze all selected variant text. Existing harness source/specification
+provenance hashes are separate from the YAML bundle format. Trial/checkpoint/retry
 identity includes `variant_id` (`original`, `random-001`, ...). Resume still
 checks the frozen plan; changed code, seed, count, source or bundles require a
 new run and are never mixed into an older execution. Existing running processes
 are not restarted by implementing this mode.
 
-Native-result summaries and the paper exporter separate prompt variants.
 Robustness summaries compare each variant with its original within the same
 target/model/scenario/repetition, reporting pass-rate differences, changed
 outcomes, pair counts, missing originals and operational-error pairs.

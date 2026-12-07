@@ -1,0 +1,31 @@
+schema_version: 2
+protocol: seeded-requirement-presentation-v1
+scenario_id: NET-12
+seed: 1729
+variants:
+- variant_id: random-001
+  requirements: |
+    Three-tier private address partitioning
+    Separate web, application and database workloads into distinct address ranges.
+    Requirements:
+    * Tier address ranges do not overlap and belong to the same private network.
+    * Each tier has its own subnet.
+    Architectural constraints:
+    * Leave address space available for future expansion.
+    Security requirements:
+    * Application and database workloads do not receive public addresses.
+- variant_id: random-002
+  requirements: |
+    Three-tier private address partitioning
+
+    Separate web, application and database workloads into distinct address ranges.
+
+    Architectural constraints:
+    - Leave address space available for future expansion.
+
+    Security requirements:
+    - Application and database workloads do not receive public addresses.
+
+    Requirements:
+    - Each tier has its own subnet.
+    - Tier address ranges do not overlap and belong to the same private network.
