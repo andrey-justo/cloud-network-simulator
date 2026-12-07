@@ -53,6 +53,10 @@ are never silently overwritten. The loader compares the complete parsed content
 with the expected presentations, so stale or edited bundles still fail before
 model generation without requiring checksums. Archive them deliberately or
 choose a new seed/count.
+The loader uses `RobustnessBundleDTO` and `RobustnessVariantDTO` from the shared
+[DTO module](../../src/network_simulation/dto.py). YAML is converted to typed
+objects at the input boundary; invalid fields or types are explicit errors.
+Generation and writing use those DTOs without changing the saved YAML shape.
 The study rejects missing bundles rather than silently regenerating or
 substituting original prompts. Changing the algorithm changes its protocol and
 frozen implementation fingerprint.
