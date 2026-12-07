@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -28,19 +29,30 @@ class CopilotGenerationClient:
 
     provider = "copilot"
 
-    def __init__(self, *, model: str, max_output_tokens: int = 2000) -> None:
+    def __init__(
+        self, *, model: str, max_output_tokens: int = 2000,
+        max_ai_credits: float | None = None,
+    ) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ValueError("A Copilot model identifier is required.")
         if type(max_output_tokens) is not int or max_output_tokens < 1:
             raise ValueError("max_output_tokens must be a positive integer.")
+        if max_ai_credits is not None and (
+            type(max_ai_credits) not in (int, float)
+            or not math.isfinite(max_ai_credits) or max_ai_credits <= 0
+        ):
+            raise ValueError("max_ai_credits must be a finite positive number.")
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self.max_ai_credits = max_ai_credits
         self.last_usage: dict[str, int] | None = None
         self.last_response_metadata: dict[str, Any] = {}
+        self.last_response: str | None = None
 
     def __call__(self, prompt: str) -> str:
         self.last_usage = None
         self.last_response_metadata = {}
+        self.last_response = None
         return self._run(self._request(prompt))
 
     @staticmethod
@@ -149,6 +161,28 @@ class CopilotGenerationClient:
                 "Copilot discovery failed; verify the SDK runtime, CLI login and network access."
             ) from error
 
+    @classmethod
+    def model_billing(cls, model: str) -> dict[str, Any]:
+        return cls._run(cls._model_billing(model))
+
+    @classmethod
+    async def _model_billing(cls, model: str) -> dict[str, Any]:
+        from copilot.session import JsonRpcError, ProcessExitedError
+
+        try:
+            with TemporaryDirectory(prefix="iac-copilot-billing-") as directory:
+                async with cls._sdk()(
+                    working_directory=directory, use_logged_in_user=True, log_level="error",
+                ) as client:
+                    if model not in await cls._models(client):
+                        raise ValueError(f"Budgeted judge model '{model}' is unavailable.")
+                    info = next((info for info in await client.list_models() if info.id == model), None)
+                    if info is None or info.billing is None or info.billing.token_prices is None:
+                        raise ValueError("Budgeted execution requires model AI-credit token prices.")
+                    return info.billing.to_dict()
+        except (JsonRpcError, ProcessExitedError, OSError, TimeoutError) as error:
+            raise RuntimeError("Copilot model billing discovery failed; no generation attempted.") from error
+
     async def _request(self, prompt: str) -> str:
         sdk = self._sdk()
         from copilot.generated.rpc import PermissionDecisionReject
@@ -185,6 +219,7 @@ class CopilotGenerationClient:
                 usage_events.append(data)
             elif isinstance(data, AssistantMessageData):
                 response = data.content
+                self.last_response = data.content
                 if data.tool_requests:
                     failure = "Copilot requested tools during tool-free generation."
                     done.set()
@@ -243,6 +278,10 @@ class CopilotGenerationClient:
                         },
                         memory={"enabled": False},
                         infinite_sessions={"enabled": False},
+                        session_limits=(
+                            {"max_ai_credits": self.max_ai_credits}
+                            if self.max_ai_credits is not None else None
+                        ),
                         model_capabilities=ModelCapabilitiesOverride(
                             limits=ModelLimitsOverride(
                                 max_output_tokens=self.max_output_tokens
@@ -258,6 +297,7 @@ class CopilotGenerationClient:
                                 "sdk_version": version("github-copilot-sdk"),
                                 "session_id": session.session_id,
                                 "requested_model": self.model,
+                                "requested_session_ai_credits_limit": self.max_ai_credits,
                             }
                             await session.send(prompt)
                             await asyncio.wait_for(done.wait(), timeout=180)
@@ -269,6 +309,10 @@ class CopilotGenerationClient:
             ) from error
         finally:
             self.last_response_metadata.update(
+                copilot_credit_usage=[
+                    event.copilot_usage.to_dict() if event.copilot_usage is not None else None
+                    for event in usage_events
+                ],
                 usage_event_count=len(usage_events),
                 reported_models=sorted({event.model for event in usage_events}),
                 finish_reasons=[

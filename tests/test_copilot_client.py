@@ -23,6 +23,7 @@ def sdk(monkeypatch):
     state = SimpleNamespace(
         authenticated=True,
         models=["test-model"],
+        billing=None,
         sessions=[],
         clients=[],
         deleted=[],
@@ -72,7 +73,7 @@ def sdk(monkeypatch):
             return SimpleNamespace(isAuthenticated=state.authenticated)
 
         async def list_models(self):
-            return [SimpleNamespace(id=model, policy=None) for model in state.models]
+            return [SimpleNamespace(id=model, policy=None, billing=state.billing) for model in state.models]
 
         async def create_session(self, **options):
             return Session(options)
@@ -129,6 +130,32 @@ def test_copilot_generation_is_isolated_tool_free_and_records_usage(sdk):
 
 def test_discovery_never_creates_a_session_or_sends_prompts(sdk):
     assert CopilotGenerationClient.list_models() == ["test-model"]
+    assert sdk.sessions == sdk.prompts == []
+
+
+def test_credit_budget_reaches_sdk_without_changing_token_limits(sdk):
+    client = CopilotGenerationClient(model="test-model", max_output_tokens=12000, max_ai_credits=1000)
+    client("judge")
+    assert sdk.sessions[0].options["session_limits"] == {"max_ai_credits": 1000}
+    assert sdk.sessions[0].options["model_capabilities"].limits.max_output_tokens == 12000
+    assert client.last_response_metadata["requested_session_ai_credits_limit"] == 1000
+
+
+@pytest.mark.parametrize("limit", [0, -1, float("nan"), float("inf"), True])
+def test_invalid_credit_limits_fail_before_sdk_start(limit):
+    with pytest.raises(ValueError, match="finite positive"):
+        CopilotGenerationClient(model="test-model", max_ai_credits=limit)
+
+
+def test_billing_discovery_requires_token_prices_without_generation(sdk):
+    from copilot.client import ModelBilling
+
+    with pytest.raises(ValueError, match="requires model AI-credit token prices"):
+        CopilotGenerationClient.model_billing("test-model")
+    sdk.billing = ModelBilling.from_dict({
+        "tokenPrices": {"batchSize": 1000000, "inputPrice": 300, "outputPrice": 1500},
+    })
+    assert CopilotGenerationClient.model_billing("test-model")["tokenPrices"]["inputPrice"] == 300
     assert sdk.sessions == sdk.prompts == []
 
 
@@ -373,8 +400,11 @@ def test_incomplete_aborted_and_agentic_responses_fail_closed(sdk, failure):
         sdk.events = PermissionEvents()
     else:
         sdk.events[1].content = ""
+    client = CopilotGenerationClient(model="test-model")
     with pytest.raises((RuntimeError, ValueError)) as error:
-        CopilotGenerationClient(model="test-model")("test")
+        client("test")
+    if failure == "length":
+        assert client.last_response == sdk.events[1].content
     assert "sensitive detail" not in str(error.value)
     assert sdk.deleted == ["test-session-0"]
     assert sdk.stopped

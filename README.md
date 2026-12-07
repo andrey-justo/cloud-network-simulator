@@ -25,6 +25,22 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 
 ## Controlled research study
 
+### Exploratory saved-output LLM judging
+
+[llm_judgment.py](src/network_simulation/llm_judgment.py) prepares source-bound
+packets from completed runs.
+[llm_judge_pilot.py](src/network_simulation/llm_judge_pilot.py) provides an
+explicitly authorized judging workflow with schema validation, resumable records,
+request accounting, and an AI-credit budget guard. Install the optional `judge`
+and `copilot` extras when using this workflow.
+
+Judging is separate from generation and native validation. Its opinions are not
+independent human review, proof of requirement correctness, or security
+assurance. Existing generation behavior remains unchanged when no credit limit
+is supplied. Budgeted execution requires available model billing information
+and fails explicitly when it cannot establish the required budget context.
+Do not start or resume model judging without explicit budget authorization.
+
 ### Offline reference similarity
 
 The optional `metrics` extra supports exact text match and SacreBLEU token BLEU;
