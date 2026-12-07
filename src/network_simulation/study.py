@@ -31,6 +31,7 @@ from network_simulation.scenario_context import resolve_scenario_context, render
 from network_simulation.usage_accounting import call_usage, workflow_usage
 from network_simulation.study_state import execution_lock, read_checkpoint, save_checkpoint
 from network_simulation.scenario_targets import TARGETS, scenario_matrix
+from network_simulation.robustness import PROTOCOL as ROBUSTNESS_PROTOCOL, load_variants, summarize_robustness
 from network_simulation.validation.terraform_validator import TerraformValidator
 
 ARMS = ("one_shot", "tool_feedback")
@@ -69,6 +70,21 @@ def summarize_trials(
                 )
                 for target in sorted({record.get("target","azure-bicep") for record in trials})
             },
+        }
+    if any("variant_id" in record for record in trials):
+        if not all("variant_id" in record for record in trials):
+            raise ValueError("Cannot pool robustness and ordinary study records.")
+        return {
+            "inference": "Stratified by prompt variant; perturbations are not independent scenario repetitions.",
+            "variants": {
+                variant: summarize_trials(
+                    [{key: value for key, value in record.items() if key != "variant_id"}
+                     for record in trials if record["variant_id"] == variant],
+                    seed=seed, samples=samples,
+                )
+                for variant in sorted({record["variant_id"] for record in trials})
+            },
+            "robustness": summarize_robustness(trials),
         }
     by_model: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for trial in trials:
@@ -243,6 +259,11 @@ class ControlledStudyRunner:
         for scenario in scenarios.values():
             scenario["specification_sha256"] = _sha256(yaml.safe_dump(scenario["specification"],sort_keys=True))
             scenario["requirements_sha256"] = _sha256(render_requirements(scenario["specification"]))
+            if self.config.study.robustness_variants:
+                scenario["prompt_variants"] = load_variants(
+                    self.workspace, scenario["specification"],
+                    seed=self.config.study.random_seed, count=self.config.study.robustness_variants,
+                )
         rng = random.Random(self.config.study.random_seed)
         endpoint = urlsplit(self.config.llm.azure_endpoint or "")
         jobs = [
@@ -254,6 +275,13 @@ class ControlledStudyRunner:
             for repetition in range(1, self.config.study.repetitions + 1)
         ]
         rng.shuffle(jobs)
+        if self.config.study.robustness_variants:
+            jobs = [
+                {**job, "variant_id": variant}
+                for job in jobs
+                for variant in scenarios[job["scenario_id"]]["prompt_variants"]
+            ]
+            rng.shuffle(jobs)
         for job in jobs:
             job["arm_order"] = rng.sample(list(ARMS), k=len(ARMS))
         return {
@@ -263,6 +291,7 @@ class ControlledStudyRunner:
             "prompt_protocol": "human-readable-requirements-code-only-v3",
             "response_extraction_policy": RESPONSE_EXTRACTION_POLICY,
             "workflow_protocol": "compilation-paired-two-arm-v1",
+            **({"robustness_protocol": ROBUSTNESS_PROTOCOL} if self.config.study.robustness_variants else {}),
             "conditions": list(ARMS),
             "execution_blockers": [],
             "models": models,
@@ -276,7 +305,7 @@ class ControlledStudyRunner:
             "target_prompts": {target:self._target_prompt(target) for target in sorted(active_targets)},
             "target_implementation_sha256": {
                 filename.name:_sha256((Path(__file__).parent / filename).read_text(encoding="utf-8"))
-                for filename in (Path("scenario_targets.py"),Path("scenario_context.py"),Path("usage_accounting.py"),Path("live_experiment.py"),Path("validation") / "terraform_validator.py",Path("validation") / "checkov_validator.py",Path("validation") / "environment.py")
+                for filename in (Path("scenario_targets.py"),Path("scenario_context.py"),Path("robustness.py"),Path("usage_accounting.py"),Path("live_experiment.py"),Path("validation") / "terraform_validator.py",Path("validation") / "checkov_validator.py",Path("validation") / "environment.py")
             },
             "provider": self.config.llm.provider,
             "authentication_mode": self.config.llm.authentication_mode,
@@ -635,7 +664,10 @@ class ControlledStudyRunner:
     def _trial(
         self, job: dict[str, Any], scenario: dict[str, Any], directory: Path
     ) -> dict[str, Any]:
-        spec = render_requirements(scenario["specification"])
+        spec = (
+            scenario["prompt_variants"][job["variant_id"]]
+            if "variant_id" in job else render_requirements(scenario["specification"])
+        )
         target = job.get("target", scenario.get("target", "azure-bicep"))
         source_file = TARGETS[target]["file"]
         generation_options = {"target":target} if target != "azure-bicep" else {}

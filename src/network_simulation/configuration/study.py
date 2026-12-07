@@ -7,6 +7,7 @@ class StudyConfig:
     repetitions: int = 1
     max_iterations: int = 5
     random_seed: int = 1729
+    robustness_variants: int = 0
     models: list[str] = field(default_factory=list)
     targets: list[str] = field(default_factory=lambda: ["azure-bicep"])
     assessment_mode: str = "human_review"
@@ -31,6 +32,8 @@ class StudyConfig:
                 raise ValueError(f"study.{name} must be a positive integer.")
         if type(self.random_seed) is not int:
             raise ValueError("study.random_seed must be an integer.")
+        if type(self.robustness_variants) is not int or self.robustness_variants < 0:
+            raise ValueError("study.robustness_variants must be a nonnegative integer (zero disables robustness).")
         if not isinstance(self.models, list) or any(
             not isinstance(model, str) or not model.strip() for model in self.models
         ):

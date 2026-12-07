@@ -60,6 +60,7 @@ def settings(config: POCConfig, scenarios: list[str]) -> dict[str, Any]:
         "scenarios": scenarios, "repetitions": config.study.repetitions,
         "max_iterations": config.study.max_iterations,
         "random_seed": config.study.random_seed, "max_tokens": config.llm.max_tokens,
+        "robustness_variants": config.study.robustness_variants,
     }
 
 
@@ -94,7 +95,7 @@ def model_options(workspace: Path, request: dict[str, Any]) -> dict[str, Any]:
 
 def prepare(workspace: Path, request: dict[str, Any]) -> tuple[ControlledStudyRunner, list[str], Path | None]:
     allowed = {"operation", "config", "source_run", "models", "scenarios",
-               "repetitions", "max_iterations", "random_seed", "max_tokens", "login", "targets"}
+               "repetitions", "max_iterations", "random_seed", "max_tokens", "login", "targets", "robustness_variants"}
     if not isinstance(request, dict) or set(request) - allowed:
         raise ValueError("Unknown execution parameters.")
     operation = request.get("operation")
@@ -128,7 +129,7 @@ def prepare(workspace: Path, request: dict[str, Any]) -> tuple[ControlledStudyRu
         with execution_lock(source):
             pass
     else:
-        for name in ("repetitions", "max_iterations", "random_seed"):
+        for name in ("repetitions", "max_iterations", "random_seed", "robustness_variants"):
             if name in request:
                 if type(request[name]) is not int:
                     raise ValueError(f"{name} must be an integer.")
@@ -178,7 +179,8 @@ def preview(workspace: Path, request: dict[str, Any]) -> dict[str, Any]:
         "primary_outcome":plan["primary_outcome"],
         "workflows": remaining * len(ARMS),
         "maximum_new_generation_requests": remaining * runner.config.study.max_iterations,
-        "note": "No deployment. Human-written requirements remain unassessed pending independent review; compilation passes are not quality verdicts. "
+        "note": f"No deployment. {runner.config.study.robustness_variants} randomized prompt variant(s) plus the original per scenario; zero means ordinary study. "
+        + "Human-written requirements remain unassessed pending independent review; compilation passes are not quality verdicts. "
         + "Resume can add requests for archived incomplete trials; backend inference retries remain unknown.",
     }
 

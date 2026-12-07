@@ -5,6 +5,48 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class RobustnessVariantDTO:
+    variant_id: str
+    requirements: str
+
+    @classmethod
+    def from_dict(cls, raw: object) -> "RobustnessVariantDTO":
+        if not isinstance(raw, dict) or set(raw) != {"variant_id", "requirements"}:
+            raise ValueError("Robustness variant must contain only variant_id and requirements.")
+        if any(not isinstance(raw[key], str) or not raw[key].strip() for key in raw):
+            raise ValueError("Robustness variant ID and requirements must be nonempty strings.")
+        return cls(variant_id=raw["variant_id"], requirements=raw["requirements"])
+
+
+@dataclass(frozen=True)
+class RobustnessBundleDTO:
+    schema_version: int
+    protocol: str
+    scenario_id: str
+    seed: int
+    variants: list[RobustnessVariantDTO]
+
+    @classmethod
+    def from_dict(cls, raw: object) -> "RobustnessBundleDTO":
+        keys = {"schema_version", "protocol", "scenario_id", "seed", "variants"}
+        if not isinstance(raw, dict) or set(raw) != keys:
+            raise ValueError("Robustness bundle must contain schema_version, protocol, scenario_id, seed and variants.")
+        if type(raw["schema_version"]) is not int or type(raw["seed"]) is not int:
+            raise ValueError("Robustness bundle schema_version and seed must be integers.")
+        if any(not isinstance(raw[key], str) or not raw[key].strip() for key in ("protocol", "scenario_id")):
+            raise ValueError("Robustness bundle protocol and scenario_id must be nonempty strings.")
+        if not isinstance(raw["variants"], list) or not raw["variants"]:
+            raise ValueError("Robustness bundle variants must be a nonempty list.")
+        variants = [RobustnessVariantDTO.from_dict(item) for item in raw["variants"]]
+        if len({item.variant_id for item in variants}) != len(variants):
+            raise ValueError("Robustness bundle variant IDs must be unique.")
+        return cls(
+            schema_version=raw["schema_version"], protocol=raw["protocol"],
+            scenario_id=raw["scenario_id"], seed=raw["seed"], variants=variants,
+        )
+
+
+@dataclass(frozen=True)
 class ScenarioSpecDTO:
     """Structured contract for a scenario definition loaded from YAML."""
 
