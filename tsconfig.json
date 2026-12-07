@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
@@ -10,7 +10,8 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src/network_simulation/web/client", "src/network_simulation/web/vite.config.ts"]
+  "include": ["src/network_simulation/web", ".github/extensions/study-monitor", "scripts/build-extension.ts"]
 }
