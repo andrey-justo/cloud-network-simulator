@@ -16,8 +16,8 @@ from urllib.parse import urlsplit
 def launch_ui(workspace: Path, *, parameters: dict[str, Any] | None = None, execute: bool = False) -> int:
     node = shutil.which("node")
     if not node:
-        raise ValueError("The dashboard requires Node.js 22 or newer on PATH.")
-    command = [node, str(Path(__file__).with_name("web") / "server.mjs")]
+        raise ValueError("The dashboard requires Node.js 22.18 or newer on PATH.")
+    command = [node, str(Path(__file__).with_name("web") / "server.ts")]
     with subprocess.Popen(command, cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(json.dumps({

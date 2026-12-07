@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { poolConditions, rankConditions } from "../../../src/network_simulation/web/client/comparison.ts";
+import type { ConditionStats } from "../../../src/network_simulation/web/client/types.ts";
+import { METRICS } from "../../../src/network_simulation/web/client/comparison.ts";
 
-function value(evaluated, passed, overrides = {}) {
+function value(evaluated: number, passed: number, overrides: Partial<ConditionStats> = {}) {
   return {
     evaluated, accepted: 0, acceptanceUnknown: evaluated,
     compilationPassed: passed, compilationUnknown: 0, visiblePassed: passed,
@@ -10,7 +12,7 @@ function value(evaluated, passed, overrides = {}) {
     ...overrides,
   };
 }
-function group(evaluated, passed, overrides = {}) {
+function group(evaluated: number, passed: number, overrides: Partial<ConditionStats> = {}) {
   return { completed: evaluated, total: evaluated, conditions: {
     one_shot: value(evaluated, passed, overrides),
     tool_feedback: value(evaluated, passed, overrides),
@@ -30,12 +32,14 @@ test("empty selections and unknown compiler evidence cannot fabricate a winner",
   assert.equal(empty.conditions.one_shot.meanElapsedSeconds, null);
   assert.deepEqual(rankConditions(empty.conditions, "compilationPassed").best, []);
   const pooled = poolConditions([group(5, 4, {compilationUnknown: 1})]);
-  assert.match(rankConditions(pooled.conditions, "compilationPassed").reason, /Unknown/);
+  assert.match(rankConditions(pooled.conditions, "compilationPassed").reason ?? "", /Unknown/);
 });
 test("unassessed requirements cannot become a selectable scoring metric", () => {
   const pooled = poolConditions([group(5, 4)]);
   assert.equal(pooled.conditions.one_shot.acceptanceUnknown, 5);
+  // @ts-expect-error Exercise rejection of metrics received outside the typed API.
   assert.throws(() => rankConditions(pooled.conditions, "accepted"), RangeError);
+  // @ts-expect-error Exercise rejection of obsolete metrics.
   assert.throws(() => rankConditions(pooled.conditions, "structuralAccepted"), RangeError);
 });
 test("higher compiler pass rates rank best without an intermediate condition", () => {
@@ -47,7 +51,7 @@ test("higher compiler pass rates rank best without an intermediate condition", (
 });
 test("exact ties and all-zero failures remain neutral", () => {
   const conditions = {one_shot: value(4, 2), tool_feedback: value(6, 3)};
-  for (const metric of ["compilationPassed", "generationFailures", "operationalErrors"]) {
+  for (const metric of METRICS) {
     assert.ok(Object.values(rankConditions(conditions, metric).entries).every(entry => entry.kind === "tie" && entry.arrow === "="));
   }
 });
