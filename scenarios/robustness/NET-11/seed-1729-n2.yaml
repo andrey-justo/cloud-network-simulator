@@ -1,0 +1,33 @@
+schema_version: 2
+protocol: seeded-requirement-presentation-v1
+scenario_id: NET-11
+seed: 1729
+variants:
+- variant_id: random-001
+  requirements: |
+    Isolated private network
+
+    Provide private addressing for a workload without direct Internet exposure.
+
+    Required connectivity:
+    * Unsolicited Internet access to workloads is blocked.
+    * Workloads in the same subnet can communicate privately.
+
+    Security requirements:
+    * Do not assign public addresses to workloads.
+
+    Requirements:
+    * Subnet addresses are contained within the network address space.
+    * Workloads have private IPv4 addresses in a nonoverlapping address space.
+- variant_id: random-002
+  requirements: |
+    Isolated private network
+    Provide private addressing for a workload without direct Internet exposure.
+    Security requirements:
+    - Do not assign public addresses to workloads.
+    Requirements:
+    - Workloads have private IPv4 addresses in a nonoverlapping address space.
+    - Subnet addresses are contained within the network address space.
+    Required connectivity:
+    - Unsolicited Internet access to workloads is blocked.
+    - Workloads in the same subnet can communicate privately.
