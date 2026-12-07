@@ -28,14 +28,6 @@ dev = [
   "pytest>=8.0",
   "ruff>=0.6.0",
 ]
-metrics = [
-  "sacrebleu==2.5.1",
-]
-codebert = [
-  "sacrebleu==2.5.1",
-  "torch>=2.6,<3",
-  "transformers>=4.51,<5",
-]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
