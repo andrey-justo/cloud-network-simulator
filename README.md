@@ -28,7 +28,7 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 ### Offline reference similarity
 
 The optional `metrics` extra supports exact text match and SacreBLEU token BLEU;
-the `codebert` extra additionally supports cosine similarity with a pinned,
+the `codebert` extra additionally supports cosine similarity with a
 locally prepared CodeBERT model. Token BLEU is lexical similarity, not CodeBLEU
 or a correctness score.
 
@@ -38,6 +38,9 @@ or a correctness score.
 
 Reference preparation and approval are documented in
 [expected_results/README.md](experiments/expected_results/README.md).
+This evaluation track is incomplete: independently reviewed ground truth is
+not yet available for every scenario/target, so full-corpus similarity results
+cannot be claimed.
 Missing references, generation failures, and disabled embeddings retain explicit
 statuses and null scores. The scorer never sends generated source to a model
 service, changes the original run, or introduces references into generation
