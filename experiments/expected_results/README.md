@@ -1,5 +1,12 @@
 # Independently reviewed reference artifacts
 
+**Status: incomplete / work in progress.** The scoring implementation is
+available, but the ground-truth corpus is not complete. Independently reviewed
+ground truth is not yet available for all scenario/target combinations, and
+no approved reference artifacts are included here. Full-corpus similarity
+evaluation is therefore not complete; missing references remain explicit null
+scores rather than successful evaluations.
+
 These references are used **only by offline secondary metrics**, never by
 generation, repair, native validation, or acceptance decisions. Similarity is
 not semantic equivalence, security, or requirement satisfaction.
@@ -26,7 +33,6 @@ scenario, because the requirements are unchanged.
   "schema_version": 1,
   "scenario_id": "NET-11",
   "target": "azure-terraform",
-  "specification_sha256": "<plan.scenarios.NET-11.specification_sha256>",
   "review": {
     "status": "approved",
     "reviewer": "<independent reviewer>",
@@ -34,27 +40,24 @@ scenario, because the requirements are unchanged.
     "notes": "<requirements checked, native tool/provider versions, limitations>"
   },
   "sources": [
-    {"path": "private-network.tf", "sha256": "<SHA-256 of file bytes>"},
-    {"path": "alternative-network.tf", "sha256": "<SHA-256 of file bytes>"}
+    {"path": "private-network.tf"},
+    {"path": "alternative-network.tf"}
   ]
 }
 ```
 
-Use the resolved specification hash from a study plan, not the hash of the raw
-YAML file. Inheritance and target normalization affect the resolved hash.
 Use `.bicep` sources for `azure-bicep` and `.tf` for Terraform targets.
 Source paths must stay inside their reference folder. Reviewers must check
 requirements independently; recording `approved` is an attestation, not an
 automated verification performed by this software.
 
-Generate file hashes with PowerShell:
-
-```powershell
-(Get-FileHash experiments\expected_results\NET-11\azure-terraform\private-network.tf -Algorithm SHA256).Hash.ToLowerInvariant()
-```
+References are matched by scenario and target. Reviewers must keep them aligned
+with the current requirements; the scorer does not fingerprint source files or
+automatically detect stale approvals. Legacy hash fields are ignored and are
+not copied into reports.
 
 Missing manifests yield explicit `missing_reference`/null scores. Existing
-unapproved, stale, malformed, empty, or hash-mismatched references cause an
+unapproved, malformed, empty, or incorrectly identified references cause an
 explicit error instead of being silently skipped.
 **No reviewed references are supplied yet.** Authoring and independent review
 are required before these metrics can produce study scores.
@@ -68,19 +71,19 @@ Install the declared lexical-metric dependency:
 ```
 
 For optional CodeBERT, install the larger local CPU inference dependencies and
-download the pinned public model:
+download the public model:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[codebert]"
 .\.venv\Scripts\python.exe -m network_simulation.secondary_metrics --setup-codebert .tools\codebert-base
 ```
 
-Setup downloads only `microsoft/codebert-base` at revision
-`3b0952feddeffad0063f274080e3c23d75e7eb39`. It records file hashes; scoring
-verifies them and uses local-only loading, no remote model code, CPU/eval,
-and PyTorch's weights-only loader. Model scoring sends no candidate or
-reference code to any service. Setup needs network access and substantial disk
-space for the model plus PyTorch dependencies.
+Setup downloads `microsoft/codebert-base` without a hardcoded revision or a
+custom hash manifest. Scoring loads the supplied local directory without
+network access or remote model code, using CPU/eval and PyTorch's weights-only
+loader. Model scoring sends no candidate or reference code to any service.
+Setup needs network access and substantial disk space for the model plus
+PyTorch dependencies.
 
 Score a completed checkpoint into a **new report outside the source run**:
 
@@ -109,8 +112,11 @@ The scorer takes the execution lock to avoid concurrent operational retries.
   [CodeBLEU implementation](https://github.com/k4black/codebleu). No fabricated
   AST/data-flow score or aliasing of BLEU as CodeBLEU.
 
-Reports contain per-condition scores, statuses, reference hashes/review metadata,
-model provenance, and source-checkpoint fingerprints. Means are scored-only,
+Version 2 reports contain per-condition scores, statuses, reference paths/review
+metadata, local model settings/library versions, and the source-run path.
+They add no SHA fields or file-hash checks; the existing harness checkpoint
+format is unchanged. Files are scored as read, without content fingerprinting.
+Means are scored-only,
 with scored counts and status counts retaining the full trial denominator.
 They are stratified by target, model, prompt variant and workflow. Generation
 failures, missing references and disabled CodeBERT are never treated as zero.
@@ -125,7 +131,7 @@ correspond to two shared extraction failures; they have no reviewable source.
 Intermediate repair candidates are not part of this final-output comparison.
 
 [Independent-review copies](../offline-comparison/sonnet-mai-20261124/reviews/)
-contain the frozen requirements, source paths/hashes and empty judgment fields.
+contain the frozen requirements, source paths and empty judgment fields.
 Edit these copies, **not the original run**. Review the complete requirements;
 the bullet-level findings are only aids. The packet is not guaranteed blinded,
 and its coordinator index exposes model and native status. When both arms
@@ -135,8 +141,8 @@ without treating the source as two independent artifacts.
 The [pre-review metric report](../offline-comparison/sonnet-mai-20261124/secondary-metrics-before-review.json)
 records missing references explicitly. Local CodeBERT is configured, but no
 study similarity scores or human judgments have been produced. Independently
-author/review references using the schema above and the frozen specification
-hashes in the index. Then run the scoring command recorded in the protocol,
+author/review references using the schema above and the frozen requirements
+in the index. Then run the scoring command recorded in the protocol,
 choosing a new report filename. This is an offline extension inspired by the
 SBRC paper's distinction between structural and functional criteria, **not**
 a reproduction of its Mininet results or proof of operational connectivity.

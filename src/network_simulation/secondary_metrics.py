@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -13,7 +12,6 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from network_simulation.robustness import digest
 from network_simulation.scenario_targets import TARGETS
 from network_simulation.study_state import (
     atomic_json,
@@ -23,17 +21,11 @@ from network_simulation.study_state import (
 )
 
 CODEBERT_ID = "microsoft/codebert-base"
-CODEBERT_REVISION = "3b0952feddeffad0063f274080e3c23d75e7eb39"
 MODEL_FILES = (
     "config.json", "merges.txt", "vocab.json", "tokenizer_config.json",
     "special_tokens_map.json", "pytorch_model.bin",
 )
 METRICS = ("exact_match", "token_bleu", "codebert_cosine")
-
-
-def file_digest(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def setup_codebert(directory: Path) -> dict[str, Any]:
@@ -43,15 +35,10 @@ def setup_codebert(directory: Path) -> dict[str, Any]:
         raise ValueError("Install the codebert extra: python -m pip install -e .[codebert]") from error
     directory = directory.resolve()
     snapshot_download(
-        CODEBERT_ID, revision=CODEBERT_REVISION, local_dir=directory,
+        CODEBERT_ID, local_dir=directory,
         allow_patterns=list(MODEL_FILES),
     )
-    metadata = {
-        "model_id": CODEBERT_ID, "revision": CODEBERT_REVISION,
-        "files": {name: file_digest(directory / name) for name in MODEL_FILES},
-    }
-    atomic_json(directory / "model-provenance.json", metadata)
-    return metadata
+    return {"model_id": CODEBERT_ID, "directory": str(directory)}
 
 
 class CodeBertSimilarity:
@@ -62,15 +49,6 @@ class CodeBertSimilarity:
         except ImportError as error:
             raise ValueError("Install the codebert extra: python -m pip install -e .[codebert]") from error
         directory = directory.resolve()
-        provenance = json.loads((directory / "model-provenance.json").read_text(encoding="utf-8"))
-        if not isinstance(provenance, dict):
-            raise TypeError("CodeBERT provenance must be a JSON object.")
-        if (
-            provenance.get("model_id") != CODEBERT_ID
-            or provenance.get("revision") != CODEBERT_REVISION
-            or provenance.get("files") != {name: file_digest(directory / name) for name in MODEL_FILES}
-        ):
-            raise ValueError("CodeBERT provenance or file hashes changed; rerun --setup-codebert.")
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(
             directory, local_files_only=True, trust_remote_code=False,
@@ -81,15 +59,15 @@ class CodeBertSimilarity:
         ).to("cpu").eval()
         self.cache: dict[str, Any] = {}
         self.metadata = {
-            **provenance, "torch": version("torch"), "transformers": version("transformers"),
+            "local_directory": str(directory),
+            "torch": version("torch"), "transformers": version("transformers"),
             "pooling": "Mean of all non-special token embeddings over contiguous non-overlapping 510-token chunks; L2 normalization; CPU/eval.",
             "range": [-1, 1], "reference_aggregation": "maximum cosine across approved references",
         }
 
     def embed(self, text: str) -> Any:
-        key = digest(text)
-        if key in self.cache:
-            return self.cache[key]
+        if text in self.cache:
+            return self.cache[text]
         tokens = self.tokenizer.encode(text, add_special_tokens=False, truncation=False, verbose=False)
         if not tokens:
             raise ValueError("CodeBERT cannot embed empty source.")
@@ -110,7 +88,7 @@ class CodeBertSimilarity:
         if total is None or not self.torch.isfinite(total).all() or total.norm().item() == 0:
             raise ValueError("CodeBERT produced an invalid embedding.")
         normalized = total / total.norm()
-        self.cache[key] = normalized
+        self.cache[text] = normalized
         return normalized
 
     def score(self, candidate: str, references: list[str]) -> float:
@@ -121,9 +99,7 @@ class CodeBertSimilarity:
         return max(-1.0, min(1.0, value))
 
 
-def load_references(
-    root: Path, scenario_id: str, target: str, specification_sha256: str,
-) -> tuple[list[str], dict[str, Any]]:
+def load_references(root: Path, scenario_id: str, target: str) -> tuple[list[str], dict[str, Any]]:
     if re.fullmatch(r"NET-\d{2}", scenario_id) is None or target not in TARGETS:
         raise ValueError("References require a NET-XX scenario ID and supported target.")
     folder = root / scenario_id / target
@@ -143,12 +119,11 @@ def load_references(
         manifest.get("schema_version") != 1
         or manifest.get("scenario_id") != scenario_id
         or manifest.get("target") != target
-        or manifest.get("specification_sha256") != specification_sha256
         or not isinstance(review, dict) or review.get("status") != "approved"
         or any(not isinstance(review.get(key), str) or not review[key].strip() for key in ("reviewer", "reviewed_at", "notes"))
         or not isinstance(sources, list) or not sources
     ):
-        raise ValueError(f"Reference is unapproved, stale or malformed: {manifest_path}")
+        raise ValueError(f"Reference is unapproved or malformed: {manifest_path}")
     try:
         datetime.fromisoformat(review["reviewed_at"])
     except ValueError as error:
@@ -167,15 +142,17 @@ def load_references(
         ):
             raise ValueError(f"Reference source must be a unique {suffix} file inside {folder}.")
         seen.add(path)
-        if file_digest(path) != source.get("sha256"):
-            raise ValueError(f"Reference source hash mismatch: {path}")
         text = path.read_text(encoding="utf-8")
         if not text.strip():
             raise ValueError(f"Reference source is empty: {path}")
         texts.append(text)
     return texts, {
         "status": "approved", "manifest": str(manifest_path),
-        "manifest_sha256": file_digest(manifest_path), "metadata": manifest,
+        "metadata": {
+            "schema_version": manifest["schema_version"], "scenario_id": scenario_id,
+            "target": target, "review": review,
+            "sources": [{"path": source["path"]} for source in sources],
+        },
     }
 
 
@@ -245,7 +222,6 @@ def _evaluate_run(
         raise ValueError("Install metrics dependencies: python -m pip install -e .[metrics]") from error
     references_root = references_root.resolve()
     checkpoint = read_checkpoint(run)
-    checkpoint_hash = digest(json.dumps(checkpoint, sort_keys=True, ensure_ascii=False))
     manifest = checkpoint["manifest"]
     if (
         manifest.get("status") not in ("completed", "completed_with_operational_failures")
@@ -265,14 +241,11 @@ def _evaluate_run(
         if key not in references_cache:
             references_cache[key] = load_references(
                 references_root, scenario_id, target,
-                manifest["scenarios"][scenario_id]["specification_sha256"],
             )
         references, reference_evidence = references_cache[key]
         record = {
             "scenario_id": scenario_id, "target": target, "model": trial["model"],
             "repetition": trial["repetition"], "variant_id": trial.get("variant_id", "original"),
-            "specification_sha256": trial["specification_sha256"],
-            "requirements_sha256": trial["requirements_sha256"],
             "reference": reference_evidence, "conditions": {},
         }
         for arm, condition in trial["conditions"].items():
@@ -290,19 +263,16 @@ def _evaluate_run(
                 if cache_key not in source_cache:
                     source = evidence_path(run, manifest, last) / TARGETS[target]["file"]
                     text = source.read_text(encoding="utf-8")
-                    if digest(text) != call.get("template_sha256"):
-                        raise ValueError(f"Candidate source hash mismatch: {source}")
                     source_cache[cache_key] = score_source(text, references, codebert)
                 scores = source_cache[cache_key]
             record["conditions"][arm] = {
-                "candidate_directory": last, "candidate_sha256": call.get("template_sha256"),
+                "candidate_directory": last,
                 "generation_status": call["status"], **scores,
             }
         records.append(record)
     return {
-        "schema_version": 1, "protocol": "offline-reference-similarity-v1",
-        "source_run": str(run), "source_checkpoint_sha256": checkpoint_hash,
-        "checkpoint_hash_encoding": "SHA-256 of authoritative checkpoint serialized as JSON, sort_keys=True, ensure_ascii=False; includes recovery checkpoints",
+        "schema_version": 2, "protocol": "offline-reference-similarity-v2",
+        "source_run": str(run),
         "created_at_utc": datetime.now(UTC).isoformat(),
         "scope": "Exploratory similarity only, not semantic equivalence, security, requirement satisfaction, or native-validation success. References never enter generation prompts.",
         "metrics": {
@@ -329,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--references", type=Path, default=Path("experiments") / "expected_results")
     parser.add_argument("--output", type=Path, help="New report file outside the source run; existing evidence is never overwritten.")
     parser.add_argument("--codebert-local", type=Path)
-    parser.add_argument("--setup-codebert", type=Path, help="Download the pinned public model only; does not score or send source code.")
+    parser.add_argument("--setup-codebert", type=Path, help="Download the public model only; does not score or send source code.")
     args = parser.parse_args(argv)
     try:
         if args.setup_codebert:
