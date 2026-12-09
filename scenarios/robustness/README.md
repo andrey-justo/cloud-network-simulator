@@ -91,7 +91,8 @@ comparisons do not silently pool perturbations. Execution/token totals still
 cover the complete run. The Run form supports the variant count and seed, but
 requires the matching pre-generated bundles.
 
-Expected code references belong in
-[experiments/expected_results](../../experiments/expected_results/README.md),
-never in these prompt bundles. Offline similarity is independent of native
-validity and does not control repair stopping or acceptance.
+Offline reference similarity and its ground-truth corpus are deferred in
+[issue #8](https://github.com/andrey-justo/cloud-network-simulator/issues/8).
+Any future expected-code references must remain separate from these prompt
+bundles. Similarity is independent of native validity and must not control
+repair stopping or acceptance.

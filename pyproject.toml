@@ -18,6 +18,9 @@ dependencies = [
 copilot = [
   "github-copilot-sdk==1.0.22",
 ]
+judge = [
+  "jsonschema>=4,<5",
+]
 azure-auth = [
   "azure-identity>=1.23,<2",
 ]
