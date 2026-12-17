@@ -18,6 +18,10 @@ dependencies = [
 copilot = [
   "github-copilot-sdk==1.0.22",
 ]
+mcp = [
+  "mcp>=1.12,<2",
+  "pydantic>=2.7,<3",
+]
 judge = [
   "jsonschema>=4,<5",
 ]

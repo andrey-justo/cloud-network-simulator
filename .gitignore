@@ -26,7 +26,8 @@ node_modules/
 htmlcov/
 
 # Editors / IDEs
-.vscode/
+.vscode/*
+!.vscode/mcp.json
 .idea/
 *.swp
 *.swo
