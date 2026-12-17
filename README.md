@@ -25,6 +25,74 @@ This is deliberate: network emulation is not the proposal's main focus, but it c
 
 ## Controlled research study
 
+### MCP interface for written scenarios
+
+The optional [stdio MCP server](src/network_simulation/mcp_server.py) accepts
+structured network requirements and reuses the existing paired-study runner.
+It does not enable tools inside generation sessions or change saved experiments.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e '.[mcp,copilot]'
+.\.venv\Scripts\python.exe -m network_simulation.mcp_server --workspace .
+```
+
+The [VS Code configuration](.vscode/mcp.json) registers a preparation-only
+server using the local Windows virtual environment. Review the configuration
+and start it through VS Code's MCP controls. Other platforms must adjust the
+Python executable path. The server uses stdio, not an HTTP listener.
+
+Call `prepare_study` with a `request` object:
+
+```json
+{
+  "request": {
+    "scenario": {
+      "name": "Private application network",
+      "objective": "Connect application and database subnets privately.",
+      "family": "segmentation",
+      "acceptance_criteria": [
+        "Application can reach the database on TCP 5432."
+      ],
+      "security_requirements": [
+        "The database must not accept public ingress."
+      ]
+    },
+    "targets": ["azure-bicep"],
+    "model": "gpt-5.3-codex",
+    "max_iterations": 5,
+    "repetitions": 1,
+    "max_output_tokens": 12000
+  }
+}
+```
+
+Scenario name, objective, family and nonempty acceptance criteria are required.
+Optional fields are `required_components`, `connectivity_requirements`,
+`security_requirements`, `architectural_requirements`, `scope` and
+`supported_targets`. Portable scenarios must not declare `supported_targets`;
+provider-specific scenarios must declare eligible targets. Targets are
+`azure-bicep`, `azure-terraform`, `aws-terraform` and `gcp-terraform`.
+Unknown fields, inherited scenarios and prescribed resource graphs are rejected.
+
+Preparation saves isolated inputs and a preview under
+`results\mcp-requests\<prepared_id>`, using internal scenario ID `NET-01`,
+without modifying the catalog. It performs no authentication, model calls,
+provider initialization or deployment.
+
+Execution is disabled by default. To permit it, start the server with
+`--allow-execute`, prepare a study, and obtain explicit user approval of the
+preview and `maximum_generation_requests`. Only then call `execute_study`
+with its `prepared_id` and `authorize_paid_calls: true`. IDs are session-local
+and single-use, including failed submissions. Changed inputs require a new
+preview and approval.
+
+Execution may consume Copilot credits and download pinned Terraform providers.
+It uses cached authentication only, with no browser sign-in. Request counts
+do not bound token consumption or monetary cost. There is no Terraform plan,
+cloud deployment or runtime evaluation. Native passes do not certify complete
+requirements. Blocked or incomplete execution returns a tool error with the
+saved evidence location; no new experiment is authorized by adding this server.
+
 ### Saved-output intent assessment
 
 The [intent evaluation guide](experiments/intent-policies/README.md) and

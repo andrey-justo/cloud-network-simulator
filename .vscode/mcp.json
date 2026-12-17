@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "network-iac-harness": {
+      "type": "stdio",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "network_simulation.mcp_server",
+        "--workspace",
+        "${workspaceFolder}"
+      ]
+    }
+  }
+}
