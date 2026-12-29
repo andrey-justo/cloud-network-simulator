@@ -53,3 +53,9 @@ Run the focused checks:
 python -m pytest tests\test_review_validation.py -q
 python -m ruff check src\network_simulation\review_validation.py tests\test_review_validation.py
 ```
+
+The `Review validation` GitHub Actions workflow runs these synthetic controls,
+targeted lint and the CLI help check on Windows and Linux with Python 3.11.
+It runs for relevant pull-request changes, matching pushes to `main`, or a
+manual dispatch. It uses read-only repository permissions and requires no
+secrets, research artifacts, reviewer judgments or cloud credentials.
