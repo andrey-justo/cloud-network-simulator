@@ -1,0 +1,45 @@
+name: Review validation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/review-validation.yml"
+      - "src/network_simulation/review_validation.py"
+      - "tests/test_review_validation.py"
+      - "pyproject.toml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/review-validation.yml"
+      - "src/network_simulation/review_validation.py"
+      - "tests/test_review_validation.py"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review-validation:
+    name: Synthetic controls (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test tools
+        run: python -m pip install "pytest>=8.0" "ruff>=0.6.0"
+      - name: Run synthetic controls
+        run: python -m pytest tests/test_review_validation.py -q
+      - name: Lint validator and controls
+        run: python -m ruff check src/network_simulation/review_validation.py tests/test_review_validation.py
+      - name: Check CLI entry point
+        run: python -m network_simulation.review_validation --help
